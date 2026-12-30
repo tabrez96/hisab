@@ -1,0 +1,116 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../server/app.ts';
+import { Store } from '../server/db.ts';
+import { sample } from '../server/samples.ts';
+import { VERIFIER, app, appCode, browser, hash, revoked, signIn } from './app-harness.ts';
+import { TOKEN, config, dir, failGmail, logs, newUser, receive, reopenStore, store, syncer } from './harness.ts';
+
+describe('privacy', () => {
+  it('encrypts each database, under a key that is not beside it', async () => {
+    await receive([sample.sbi('2026-05-02T10:00', '10.00', 'BOOKNOOK')]);
+    store.close();
+    const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+    expect(files.length).toBeGreaterThanOrEqual(2);
+    for (const f of files) {
+      const bytes = readFileSync(join(f.parentPath, f.name)).toString('latin1');
+      for (const text of ['SQLite format 3', 'BOOKNOOK', 'a@example.com', TOKEN]) expect(bytes).not.toContain(text);
+    }
+    expect(() => new Store(dir, randomBytes(32))).toThrow();
+    reopenStore();
+  });
+  it('shows a person only their own data', async () => {
+    await receive([sample.sbi('2026-05-02T10:00', '10.00', 'BOOKNOOK')], 'sub-other');
+    const headers = await signIn();
+    expect((await app.inject({ url: '/api/transactions?currency=INR', headers })).json().total).toBe(0);
+  });
+  it('wipes everything when an account is deleted', async () => {
+    await receive([sample.sbi('2026-05-02T10:00', '10.00', 'BOOKNOOK')]);
+    const headers = await signIn();
+    const { user } = newUser();
+    const path = join(dir, 'users', `${user.id}.db`);
+    expect(existsSync(path)).toBe(true);
+    expect((await app.inject({ method: 'DELETE', url: '/api/account', headers })).json()).toEqual({ revoked: true });
+    expect(revoked).toEqual([TOKEN]);
+    expect(readdirSync(join(dir, 'users'))).toEqual([]);
+    expect(store.userIds()).toEqual([]);
+    expect(store.control.prepare('SELECT count(*) FROM sessions').pluck().get()).toBe(0);
+    expect((await app.inject({ url: '/api/state', headers })).statusCode).toBe(401);
+    await syncer.sync(user.id);
+    expect(existsSync(path)).toBe(false);
+  });
+  it('writes no tokens, email text or search text to the logs', async () => {
+    const headers = await signIn();
+    failGmail(new Error(`failed with ${TOKEN} for BOOKNOOK`));
+    await receive([sample.sbi('2026-05-02T10:00', '10.00', 'BOOKNOOK')]);
+    failGmail(null);
+    await receive([]);
+    await app.inject({ url: '/api/transactions?currency=INR&search=BOOKNOOK', headers });
+    await app.inject({ url: '/auth/callback?code=CODE-SECRET&state=x' });
+    const text = logs.join('\n');
+    expect(text).toContain('mailbox_sync_failed');
+    expect(text).toContain('/api/transactions');
+    expect(text).not.toMatch(/SECRET|BOOKNOOK|example\.com|1,?645|CODE/);
+    expect(text).not.toContain(headers.authorization!.split(' ')[1]);
+  });
+  it('gives the app nothing without the secret it started with', async () => {
+    const code = await appCode();
+    const attempt = (payload: object) => app.inject({ method: 'POST', url: '/auth/app/token', payload });
+    expect((await attempt({ code, verifier: 'b'.repeat(50) })).statusCode).toBe(400);
+    expect((await attempt({ code: `${code}x`.slice(2), verifier: VERIFIER })).statusCode).toBe(400);
+    const headers = await signIn();
+    expect((await app.inject({ method: 'POST', url: '/api/gmail', headers, payload: { code, verifier: VERIFIER } })).statusCode).toBe(400);
+  });
+  it('answers the app API only to the app, never to a browser cookie', async () => {
+    expect((await app.inject({ url: '/api/state', headers: await browser() })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'DELETE', url: '/api/account' })).statusCode).toBe(401);
+    const headers = await signIn();
+    expect((await app.inject({ url: '/api/state', headers })).statusCode).toBe(200);
+    await app.inject({ method: 'POST', url: '/api/logout', headers });
+    expect((await app.inject({ url: '/api/state', headers })).statusCode).toBe(401);
+  });
+  it('sends a browser only to its own consent page', async () => {
+    expect((await app.inject('/auth/login?next=https%3A%2F%2Fevil.example')).headers.location).toBe('/');
+  });
+});
+
+describe('signing in through Google', () => {
+  it('signs in, then connects a Gmail only to the account that asked', async () => {
+    const real = await buildApp({ config: { ...config, allowedEmails: new Set(['a@example.com']) }, store, syncer });
+    let nonce = '';
+    let email = 'a@example.com';
+    const scope = 'https://www.googleapis.com/auth/gmail.readonly';
+    vi.stubGlobal('fetch', async (url: string | URL) => {
+      if (!String(url).includes('/token')) return Response.json({ emailAddress: 'alerts@example.com' });
+      const claims = { iss: 'https://accounts.google.com', aud: 'id', nonce, exp: Date.now() / 1000 + 60, sub: email, email, email_verified: true };
+      return Response.json({ access_token: 'at', refresh_token: TOKEN, scope, id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` });
+    });
+    try {
+      const trip = async (purpose: string, answer = 'code=g') => {
+        const start = await real.inject(`/auth/app?purpose=${purpose}&challenge=${hash(VERIFIER)}`);
+        const google = new URL(start.headers.location as string);
+        nonce = google.searchParams.get('nonce') ?? '';
+        const c = start.cookies[0]!;
+        const { body } = await real.inject({ url: `/auth/callback?state=${google.searchParams.get('state')}&${answer}`, cookies: { [c.name]: c.value } });
+        return { scope: google.searchParams.get('scope'), link: new URL(body.match(/href="(hisab:[^"]+)"/)![1]!.replaceAll('&#38;', '&')).searchParams };
+      };
+      const login = async () => real.inject({ method: 'POST', url: '/auth/app/token', payload: { code: (await trip('login')).link.get('code'), verifier: VERIFIER } });
+      const headers = { authorization: `Bearer ${(await login()).json().token}` };
+      const gmail = await trip('gmail');
+      expect(gmail.scope).toBe(scope);
+      const payload = { code: gmail.link.get('code'), verifier: VERIFIER };
+      expect((await real.inject({ method: 'POST', url: '/api/gmail', payload })).statusCode).toBe(401);
+      expect((await real.inject({ method: 'POST', url: '/api/gmail', headers, payload: { ...payload, verifier: 'c'.repeat(50) } })).statusCode).toBe(400);
+      expect((await real.inject({ method: 'POST', url: '/api/gmail', headers, payload })).json()).toEqual({ email: 'alerts@example.com' });
+      expect((await real.inject({ url: '/api/state', headers })).json().gmail).toMatchObject([{ email: 'alerts@example.com' }]);
+      expect((await trip('gmail', 'error=access_denied')).link.get('problem')).toContain('not given permission');
+      email = 'stranger@example.com';
+      expect((await login()).json().error).toContain('invite only');
+    } finally {
+      vi.unstubAllGlobals();
+      await real.close();
+    }
+  });
+});
