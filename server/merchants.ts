@@ -18,10 +18,11 @@ export type CategoryKey = keyof typeof BUILTIN_CATEGORIES;
 
 /*
  * [text to look for, category, shared name].
- * Card alerts cut names short and SBI Card also drops the spaces, so text is
- * compared with spaces and punctuation removed. Text of four letters or fewer
- * must be a whole word ("ola" must not match "chocolate"). First match wins, so
- * specific names come before general ones.
+ * Card alerts cut names short and SBI Card also drops the spaces, so a space
+ * here is optional in the alert. Text of four letters or fewer, or ending in a
+ * space, must be a whole word ("ola" must not match "chocolate"). Named
+ * merchants must also start a word ("d mart" must not match "grand mart").
+ * First match wins, so specific names come before general ones.
  */
 type Rule = [string | string[], CategoryKey, string?];
 
@@ -33,8 +34,8 @@ const NAMED: Rule[] = [
   [['zomato', 'eternal limited'], 'dining', 'Zomato'],
   [['blinkit', 'grofers'], 'groceries', 'Blinkit'],
   ['zepto', 'groceries', 'Zepto'],
-  ['bigbasket', 'groceries', 'BigBasket'],
-  [['avenue supermarts', 'dmart'], 'groceries', 'DMart'],
+  ['big basket', 'groceries', 'BigBasket'],
+  [['avenue supermarts', 'd mart'], 'groceries', 'DMart'],
   [['jiomart', 'reliance fresh', 'reliance smart'], 'groceries', 'Reliance'],
   [['max hypermarket', 'spar hyper'], 'groceries', 'SPAR'],
   ['amazon pay in grocery', 'groceries', 'Amazon Grocery'],
@@ -56,8 +57,8 @@ const NAMED: Rule[] = [
   ['careem food', 'dining', 'Careem Food'],
   ['careem quik', 'groceries', 'Careem Quik'],
   ['starbucks', 'dining', 'Starbucks'],
-  ['mcdonald', 'dining', "McDonald's"],
-  [['kfc', 'burger king', 'dominos', 'pizza hut', 'subway', 'tim hortons', 'costa coffee', 'cafe coffee day', 'haldiram', 'barbeque nation'], 'dining'],
+  ['mc donald', 'dining', "McDonald's"],
+  [['kfc', 'burger king', 'domino', 'pizza hut', 'subway', 'tim hortons', 'costa coffee', 'cafe coffee day', 'haldiram', 'barbeque nation'], 'dining'],
 
   // Transport, fuel and travel
   ['uber eats', 'dining', 'Uber Eats'],
@@ -67,7 +68,7 @@ const NAMED: Rule[] = [
   ['rapido', 'transport', 'Rapido'],
   [['rta', 'roads and transport authority', 'nol card'], 'transport', 'RTA'],
   [['salik'], 'transport', 'Salik'],
-  [['parkin', 'mawaqif', 'fastag', 'namma yatri', 'metro rail', 'dubai taxi'], 'transport'],
+  [['parkin ', 'mawaqif', 'fastag', 'namma yatri', 'metro rail', 'dubai taxi'], 'transport'],
   ['enoc', 'fuel', 'ENOC'],
   ['eppco', 'fuel', 'EPPCO'],
   ['adnoc', 'fuel', 'ADNOC'],
@@ -76,13 +77,13 @@ const NAMED: Rule[] = [
   [['bharat petroleum', 'bpcl'], 'fuel', 'Bharat Petroleum'],
   [['hindustan petroleum', 'hpcl'], 'fuel', 'Hindustan Petroleum'],
   ['nayara energy', 'fuel', 'Nayara'],
-  [['makemytrip', 'make my trip'], 'travel', 'MakeMyTrip'],
+  ['make my trip', 'travel', 'MakeMyTrip'],
   ['irctc', 'travel', 'IRCTC'],
-  ['redbus', 'travel', 'redBus'],
-  [['cleartrip', 'goibibo', 'ixigo', 'easemytrip', 'yatra online', 'musafir'], 'travel'],
+  ['red bus', 'travel', 'redBus'],
+  [['clear trip', 'goibibo', 'ixigo', 'easemytrip', 'yatra online', 'musafir'], 'travel'],
   [['booking com', 'agoda', 'airbnb', 'oyo rooms', 'expedia'], 'travel'],
   [['indigo airlines', 'interglobe', 'goindigo'], 'travel', 'IndiGo'],
-  [['emirates airline', 'etihad air', 'flydubai', 'air arabia', 'air india', 'akasa air', 'spicejet', 'vistara'], 'travel'],
+  [['emirates airline', 'etihad air', 'fly dubai', 'air arabia', 'air india', 'akasa air', 'spice jet', 'vistara'], 'travel'],
 
   // Bills
   [['airtel', 'bharti a'], 'bills', 'Airtel'],
@@ -93,7 +94,7 @@ const NAMED: Rule[] = [
   [['e&', 'etisalat'], 'bills', 'e&'],
   ['dewa', 'bills', 'DEWA'],
   [['sewa', 'addc', 'tabreed', 'empower', 'du', 'du telecom', 'virgin mobile'], 'bills'],
-  [['sbi life', 'lic of india', 'hdfc life', 'icici prudential', 'insurance'], 'bills'],
+  [['sbi life', 'lic of india', 'hdfc life', 'icici prudential'], 'bills'],
 
   // Shopping and entertainment
   [['prime video', 'amazon prime'], 'entertainment', 'Amazon Prime'],
@@ -101,22 +102,23 @@ const NAMED: Rule[] = [
   ['noon', 'shopping', 'Noon'],
   ['flipkart', 'shopping', 'Flipkart'],
   ['myntra', 'shopping', 'Myntra'],
-  [['ajio', 'nykaa', 'meesho', 'tata cliq', 'croma', 'reliance digital', 'vijay sales', 'reliance trends', 'pantaloons', 'aditya birla', 'shoppers stop', 'westside', 'lifestyle international', 'decathlon', 'ikea', 'zara', 'sharaf dg', 'jumbo electronics', 'home centre', 'babyshop', 'firstcry', 'namshi', 'shein', 'tamara', 'tabby', 'miniso', 'h&m', 'apple store'], 'shopping'],
+  [['ajio', 'nykaa', 'meesho', 'tata cliq', 'croma', 'reliance digital', 'vijay sales', 'reliance trends', 'pantaloons', 'aditya birla', 'shoppers stop', 'westside', 'lifestyle international', 'decathlon', 'ikea', 'zara', 'sharaf dg', 'jumbo electronics', 'home centre', 'baby shop', 'first cry', 'namshi', 'shein', 'tamara', 'tabby', 'miniso', 'h&m', 'apple store'], 'shopping'],
   ['netflix', 'entertainment', 'Netflix'],
   ['spotify', 'entertainment', 'Spotify'],
-  [['bookmyshow', 'bigtree entertainment'], 'entertainment', 'BookMyShow'],
+  [['book my show', 'bigtree entertainment'], 'entertainment', 'BookMyShow'],
   [['pvr', 'inox', 'vox cinemas', 'reel cinemas', 'novo cinemas'], 'entertainment'],
-  [['hotstar', 'youtube', 'osn', 'shahid', 'steam games', 'steampowered', 'playstation', 'nintendo', 'codashop', 'apple com bill', 'google play'], 'entertainment'],
+  [['hotstar', 'you tube', 'osn', 'shahid', 'steam games', 'steampowered', 'play station', 'nintendo', 'codashop', 'apple com bill', 'google play'], 'entertainment'],
 
   // Health
   [['apollo pharmacy', 'apollo hospital'], 'health', 'Apollo'],
-  [['optival health', 'medplus'], 'health', 'MedPlus'],
-  [['netmeds', 'pharmeasy', '1mg', 'aster pharmac', 'aster clinic', 'aster hospital', 'practo', 'cult fit', 'curefit', 'fitness first', 'gymnation'], 'health'],
+  [['optival health', 'med plus'], 'health', 'MedPlus'],
+  [['netmeds', 'pharm easy', '1mg', 'aster pharmac', 'aster clinic', 'aster hospital', 'practo', 'cult fit', 'cure fit', 'fitness first', 'gymnation'], 'health'],
 ];
 
 const GENERAL: Rule[] = [
+  ['insurance', 'bills'],
   [['pharmac', 'hospital', 'clinic', 'medical', 'diagnostic', 'dental', 'laborator', 'microbiolog', 'health', 'ortho', 'optical', 'gym'], 'health'],
-  [['hypermarket', 'supermarket', 'supermark', 'hypermark', 'hyper', 'grocer', 'provision', 'vegetable', 'fruits', 'mart'], 'groceries'],
+  [['super mark', 'hyper', 'grocer', 'provision', 'vegetable', 'fruits', 'mart'], 'groceries'],
   [['restaurant', 'restauran', 'cafe', 'cafeter', 'bakery', 'bakers', 'coffee', 'biryani', 'kitchen', 'sweets', 'pizza', 'grill', 'food'], 'dining'],
   [['petrol', 'petro', 'fuel', 'filling station', 'service station'], 'fuel'],
   [['taxi', 'cabs', 'parking', 'metro', 'toll'], 'transport'],
@@ -128,16 +130,21 @@ const GENERAL: Rule[] = [
 
 const words = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}&]+/gu, ' ').trim();
 
-function find(rules: Rule[], name: string): Rule | undefined {
-  const spaced = ` ${words(name)} `;
-  const joined = spaced.replaceAll(' ', '');
-  return rules.find(([needles]) =>
-    (Array.isArray(needles) ? needles : [needles]).some((needle) => {
-      const compact = needle.replaceAll(' ', '');
-      return compact.length <= 4 ? spaced.includes(` ${needle} `) : joined.includes(compact);
+type Matcher = { pattern: RegExp; needle: string; category: CategoryKey; shared?: string };
+
+function compile(rules: Rule[], named: boolean): Matcher[] {
+  const start = named ? String.raw`(?<!\p{L})(?:www)?` : '';
+  return rules.flatMap(([needles, category, shared]) =>
+    [needles].flat().map((needle) => {
+      const whole = needle.length <= 4 || needle.endsWith(' ');
+      const text = needle.trim().replaceAll(' ', ' ?');
+      return { pattern: new RegExp(whole ? `(?<!\\S)${text}(?!\\S)` : start + text, 'u'), needle, category, shared };
     }),
   );
 }
+const NAMED_MATCHERS = compile(NAMED, true);
+const GENERAL_MATCHERS = compile(GENERAL, false);
+const find = (matchers: Matcher[], name: string) => matchers.find(({ pattern }) => pattern.test(words(name)));
 
 /** Drops what payment gateways and UPI add around a merchant's name. */
 function clean(raw: string): string {
@@ -167,7 +174,10 @@ export function identifyMerchant(raw: string, kind: TxKind): Merchant {
     return { name: label, key: words(label), category: 'transfers' };
   }
   if (kind === 'cash') return { name: label, key: words(label), category: 'other' };
-  const named = find(NAMED, label);
-  const name = named?.[2] ?? label;
-  return { name, key: words(name) || 'unknown', category: (named ?? find(GENERAL, label))?.[1] ?? 'other' };
+  const named = find(NAMED_MATCHERS, label);
+  return {
+    name: named?.shared ?? label,
+    key: words(named?.shared ?? named?.needle ?? label) || 'unknown',
+    category: (named ?? find(GENERAL_MATCHERS, label))?.category ?? 'other',
+  };
 }

@@ -21,8 +21,21 @@ describe('merchants', () => {
     ['METRO TAXI', 'Metro Taxi', 'transport'],
     ['POS*BLUE PALM SUPERMARK', 'Blue Palm Supermark', 'groceries'],
     ['CHOCOLATE HOUSE', 'Chocolate House', 'other'],
+    ['GRAND MART', 'Grand Mart', 'groceries'],
+    ['PAGODA RESTAURANT', 'Pagoda Restaurant', 'dining'],
+    ['PARK INN HOTEL', 'Park Inn Hotel', 'travel'],
+    ['NORTH OLIVE', 'North Olive', 'other'],
+    ['D-Mart Ready', 'DMart', 'groceries'],
+    ["DOMINO'S PIZZA", "Domino's Pizza", 'dining'],
+    ['WWWSWIGGYCOM', 'Swiggy', 'dining'],
     ['MASTER TAILORS', 'Master Tailors', 'other'],
   ])('%s is %s, %s', (raw, name, category) => expect(id(raw)).toMatchObject({ name, category }));
+  it('gives every spelling of a known merchant one key, and different merchants their own', () => {
+    expect(id('BURGERKING').key).toBe(id('Burger King 0042').key);
+    expect(id('BURGER KING').key).not.toBe(id('KFC').key);
+    expect(id('FIRST INSURANCE').key).not.toBe(id('SECOND INSURANCE').key);
+    expect(id('CITY PARKING').key).not.toBe(id('MALL PARKING').key);
+  });
   it('does not read a payee as a shop', () => expect(identifyMerchant('Noon Pharmacy Khan', 'transfer').category).toBe('transfers'));
   it('does not read a cash withdrawal as a shop', () => expect(identifyMerchant('ATM withdrawal', 'cash').category).toBe('other'));
 });
