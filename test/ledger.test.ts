@@ -1,0 +1,85 @@
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ParsedTransaction } from '../server/banks/types.ts';
+import { type Db, Store } from '../server/db.ts';
+import * as ledger from '../server/ledger.ts';
+
+const HOUR = 3_600_000;
+let dir: string;
+let store: Store;
+let db: Db;
+let clock: number;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'hisab-'));
+  store = new Store(dir, randomBytes(32));
+  db = store.user(store.findOrCreateUser('sub-1', 'a@example.com').id);
+  clock = Date.parse('2026-12-01T08:00:00Z');
+});
+afterEach(() => {
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+let next = 0;
+const email = (source: string) => ({ mailbox: 'a@example.com', id: `m${next++}`, receivedAt: clock, bank: 'emirates-nbd', source });
+function pay(digits: string, tx: Partial<ParsedTransaction> = {}, source = 'alert') {
+  ledger.apply(db, email(source), {
+    type: 'transaction',
+    tx: { accountKind: 'savings', digits, date: '2026-12-01', merchant: 'Booknook', amountMinor: 5000, currency: 'AED', kind: 'purchase', ...tx },
+  });
+}
+/** An unrelated payment, well after the last one. */
+const later = (digits: string, tx?: Partial<ParsedTransaction>) => {
+  clock += HOUR;
+  pay(digits, tx);
+};
+const accounts = () => ledger.listTransactions(db, { currency: 'AED' }).transactions.reverse().map((t) => t.account.replace('Emirates NBD ', ''));
+const UNCLEAR_01 = 'savings ••01, account not clear';
+
+describe('several accounts at one bank', () => {
+  it('keeps savings accounts and credit cards apart', () => {
+    for (const digits of ['1101', '2202', '1101']) later(digits);
+    for (const digits of ['7007', '8008']) later(digits, { accountKind: 'credit_card' });
+    expect(accounts()).toEqual(['savings ••1101', 'savings ••2202', 'savings ••1101', 'credit card ••7007', 'credit card ••8008']);
+  });
+  it('knows an account from two or three digits while only one fits', () => {
+    for (const digits of ['01', '1101', '2202', '101', '02']) later(digits);
+    expect(accounts()).toEqual(['savings ••1101', 'savings ••1101', 'savings ••2202', 'savings ••1101', 'savings ••2202']);
+  });
+  it('says so instead of guessing when digits fit two accounts', () => {
+    for (const digits of ['1101', '3301', '01', '']) later(digits);
+    expect(accounts()).toEqual(['savings ••1101', 'savings ••3301', UNCLEAR_01, 'savings, account not clear']);
+    expect(ledger.monthTotals(db, { month: '2026-12', currency: 'AED' }).byAccount).toHaveLength(4);
+  });
+  it('takes back an earlier match once a second account makes it unclear', () => {
+    for (const digits of ['1101', '01', '3301']) later(digits);
+    expect(accounts()).toEqual(['savings ••1101', UNCLEAR_01, 'savings ••3301']);
+  });
+  it.each([['3301', '01'], ['01', '3301']])('counts a payment once when its emails show %s and %s', (first, second) => {
+    for (const digits of ['1101', '3301']) later(digits, { amountMinor: 100 });
+    later(first);
+    pay(second, {}, 'onlinebanking');
+    expect(accounts()).toEqual(['savings ••1101', 'savings ••3301', 'savings ••3301']);
+  });
+  it('counts a new account\'s first payment once when the short email comes first', () => {
+    later('1101', { amountMinor: 100 });
+    later('01');
+    pay('3301', {}, 'onlinebanking');
+    expect(accounts()).toEqual(['savings ••1101', 'savings ••3301']);
+  });
+  it('keeps equal payments from two accounts apart', () => {
+    later('1101');
+    pay('3302', {}, 'onlinebanking');
+    expect(accounts()).toHaveLength(2);
+  });
+  it('names the payee of a transfer from the right account', () => {
+    for (const digits of ['1101', '3301']) later(digits, { amountMinor: 100 });
+    later('01', { kind: 'transfer', merchant: 'DirectRemit', merchantGeneric: true });
+    expect(ledger.apply(db, email('onlinebanking'), { type: 'payee', accountKind: 'savings', digits: '3301', payee: 'MEERA NAIR' })).toBe(true);
+    expect(ledger.listTransactions(db, { currency: 'AED' }).transactions[0]).toMatchObject({ merchant: 'Meera Nair', account: 'Emirates NBD savings ••3301' });
+  });
+});
