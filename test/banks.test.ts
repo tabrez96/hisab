@@ -38,12 +38,17 @@ describe('Indian credit cards', () => {
     expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: '', html: 'You spent Rs. 100 using HDFC Bank Credit Card 4321', receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
   });
   it('is not put off by safety advice printed under an alert', () => {
-    const advice = 'Never share your OTP with anyone. We never ask for a one-time password. If a payment is not yours, it may be declined. Never share your OTP, even if the caller says your card number is 4321.';
+    const advice = 'Never share your OTP with anyone. We never ask for a one-time password. If a payment is not yours, it may be declined. Never share your OTP, even if the caller says your card number is 4321. Do not give an OTP to callers asking about card 4321. Call us if a payment was declined.';
     for (const from of ['alerts@hdfcbank.bank.in', 'credit_cards@icici.bank.in', 'onlinesbicard@sbicard.com']) {
       expect(parse({ from, subject: '', html: `You spent Rs. 100 using Credit Card 4321. ${advice}`, receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
     }
   });
-  it.each(['OTP for your purchase of Rs. 10 on Credit Card 4321 is 123456.', 'Use 123456 as OTP for a purchase of Rs. 10 on Credit Card 4321.', 'Your purchase of Rs. 10 on Credit Card 4321 was declined.'])('skips "%s"', (html) => {
+  it.each(['You spent Rs. 100 using Credit Card 4321.', 'Purchase of Rs. 100 on Credit Card 4321.'])('is not put off by a footer under "%s"', (html) => {
+    for (const footer of ['Register for e-statement today.', 'Your bill is due on 05-06-2026.']) {
+      expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: '', html: `${html} ${footer}`, receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
+    }
+  });
+  it.each(['Your e-statement for Credit Card 4321 is ready. See every purchase. Total due Rs. 900.', 'Rs. 900 for purchases on Credit Card 4321 is due on 05-06-2026.', 'OTP: 123456 for a purchase of Rs. 100 on your credit card 4321.', 'OTP for your purchase of Rs. 10 on Credit Card 4321 is 123456.', 'Use 123456 as OTP for a purchase of Rs. 10 on Credit Card 4321.', 'Your purchase of Rs. 10 on Credit Card 4321 was declined.'])('skips "%s"', (html) => {
     expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: '', html, receivedAt: new Date(), senderVerified: true }).type).toBe('skip');
   });
 });
@@ -89,6 +94,7 @@ describe('Emirates NBD', () => {
     expect(alert('The cheque number 000123 for AED 5350.00 has been cleared from account 101-XXX47XXX-02 on 01-10-2026 02:50:55 PM.').type).toBe('skip');
   });
   it('reports what it only partly understands', () => {
+    expect(alert('The cheque number 000123 for AED 50.00 has been cleared from account 021-XXX47XXX-01 on 01-02-0099 02:50:55 PM.').type).toBe('unread');
     expect(alert('The cheque number 000123 for AED 50.00 has been cleared from account 021-XXX47XXX-01 on 31-02-2026 02:50:55 PM.').type).toBe('unread');
     expect(alert('The cheque number 000123 for AED 50.00 has been cleared from your account 021XXX47XXX01.').type).toBe('unread');
     expect(parse(sample.enbdOnline('2026-05-01T10:00', 'Payment', 'AED 100.00 has been debited from your Savings account 1101. Amount: AED 100.00')).type).toBe('unread');

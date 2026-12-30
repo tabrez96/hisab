@@ -32,7 +32,7 @@ export function isoDate(day: string, month: string, year: string): string | null
   const m = /^\d+$/.test(month) ? Number(month) : MONTHS.indexOf(month.slice(0, 3).toLowerCase()) + 1;
   const y = year.length === 2 ? 2000 + Number(year) : Number(year);
   const date = new Date(Date.UTC(y, m - 1, Number(day)));
-  if (m < 1 || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== Number(day)) return null;
+  if (m < 1 || date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== Number(day)) return null;
   return date.toISOString().slice(0, 10);
 }
 
@@ -47,12 +47,16 @@ const HAS_MONEY = new RegExp(MONEY);
 /* A code being given, or a payment that failed. Not the "never share your OTP" printed under real alerts. */
 const OTP = '(?:OTP|one[- ]time password)';
 const NOT_A_PAYMENT = new RegExp(
-  String.raw`\b(?:\d{4,8} (?:is|as) (?:your |the )?${OTP}|${OTP}(?: (?:for|to)\b(?:[^.]|Rs\.|\.\d){0,80}?)? is:? ?\d{4,8}|(?:is|was|been) (?:declined|unsuccessful)|is due on|e-?statement)\b`,
+  String.raw`\b(?:\d{4,8} (?:is|as) (?:your |the )?${OTP}|${OTP}(?: (?:for|to)\b(?:[^.]|Rs\.|\.\d){0,80}?)?(?: is:?|:) ?\d{4,8}|(?<!\bif\b[^.]{0,80})(?:is|was|been) (?:declined|unsuccessful))\b`,
   'i',
 );
 
+/* Statements and reminders mention purchases in general. Footers mention statements under real alerts, so what the email says happened decides. */
+const NOTICE = /\b(is due on|e-?statement)\b/i;
+const MONEY_MOVED = new RegExp(String.raw`\b(?:spent|debited|deducted|withdrawn|used for a transaction|made a transaction|cheque\b.*\bcleared|(?:purchase|withdrawal|refund|reversal) of ${MONEY})`, 'i');
+
 /** For anything no pattern matched. */
 export function skipOrUnread(text: string, about: RegExp): ParseResult {
-  if (NOT_A_PAYMENT.test(text)) return { type: 'skip' };
+  if (NOT_A_PAYMENT.test(text) || (NOTICE.test(text) && !MONEY_MOVED.test(text))) return { type: 'skip' };
   return LOOKS_LIKE_SPENDING.test(text) && HAS_MONEY.test(text) && about.test(text) ? { type: 'unread' } : { type: 'skip' };
 }
