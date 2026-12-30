@@ -43,12 +43,16 @@ describe('Indian credit cards', () => {
       expect(parse({ from, subject: '', html: `You spent Rs. 100 using Credit Card 4321. ${advice}`, receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
     }
   });
-  it.each(['You spent Rs. 100 using Credit Card 4321.', 'Purchase of Rs. 100 on Credit Card 4321.'])('is not put off by a footer under "%s"', (html) => {
+  it.each(['Purchase at Coffee Shop for Rs. 100 on Credit Card 4321.', 'You spent Rs. 100 using Credit Card 4321.', 'Purchase of Rs. 100 on Credit Card 4321.'])('is not put off by a footer under "%s"', (html) => {
     for (const footer of ['Register for e-statement today.', 'Your bill is due on 05-06-2026.']) {
       expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: '', html: `${html} ${footer}`, receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
     }
   });
-  it.each(['Your e-statement for Credit Card 4321 is ready. See every purchase. Total due Rs. 900.', 'Rs. 900 for purchases on Credit Card 4321 is due on 05-06-2026.', 'OTP: 123456 for a purchase of Rs. 100 on your credit card 4321.', 'OTP for your purchase of Rs. 10 on Credit Card 4321 is 123456.', 'Use 123456 as OTP for a purchase of Rs. 10 on Credit Card 4321.', 'Your purchase of Rs. 10 on Credit Card 4321 was declined.'])('skips "%s"', (html) => {
+  it.each(['Your Credit Card e-statement', 'Payment due on your Credit Card'])('skips an email with the subject "%s"', (subject) => {
+    const html = 'Rs. 900 for every purchase on Credit Card 4321 is due on 05-06-2026.';
+    expect(parse({ from: 'alerts@hdfcbank.bank.in', subject, html, receivedAt: new Date(), senderVerified: true }).type).toBe('skip');
+  });
+  it.each(['OTP: 123456 for a purchase of Rs. 100 on your credit card 4321.', 'OTP for your purchase of Rs. 10 on Credit Card 4321 is 123456.', 'Use 123456 as OTP for a purchase of Rs. 10 on Credit Card 4321.', 'Your purchase of Rs. 10 on Credit Card 4321 was declined.'])('skips "%s"', (html) => {
     expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: '', html, receivedAt: new Date(), senderVerified: true }).type).toBe('skip');
   });
 });

@@ -87,7 +87,7 @@ function parseAlert(email: Email): ParseResult {
     return build(email, 'purchase', m[1]!, m[2]!, card ? m[4]! : '', m[5]!, { card });
   }
   if (/has been (credited|transferred) to (your )?account/.test(text)) return { type: 'skip' };
-  return skipOrUnread(text, /\b(account|card)\b/i);
+  return skipOrUnread(email, /\b(account|card)\b/i);
 }
 
 function parseOnlineBanking(email: Email): ParseResult {
@@ -116,12 +116,12 @@ function parseOnlineBanking(email: Email): ParseResult {
     if (isOtherAccount(m[4]!)) return { type: 'skip' };
     return build(email, 'transfer', m[5]!, m[6]!, ending(m[4]!), m[7]!, { date: isoDate(m[1]!, m[2]!, m[3]!) });
   }
-  return /\bAmount:/i.test(text) ? { type: 'unread' } : skipOrUnread(text, /\baccount\b/i);
+  return /\bAmount:/i.test(text) ? { type: 'unread' } : skipOrUnread(email, /\baccount\b/i);
 }
 
 function parseAtm(email: Email): ParseResult {
   const m = email.text.match(new RegExp(`withdrawal transaction was successfully completed on (\\d+)\\w\\w (\\w{3})\\w* (\\d{4}).*? Amount: ?${MONEY}.*? Account number: ?${MASK}`));
-  if (!m) return skipOrUnread(email.text, /\baccount\b/i);
+  if (!m) return skipOrUnread(email, /\baccount\b/i);
   if (isOtherAccount(m[6]!)) return { type: 'skip' };
   return build(email, 'cash', m[4]!, m[5]!, ending(m[6]!), 'ATM withdrawal', { date: isoDate(m[1]!, m[2]!, m[3]!) });
 }

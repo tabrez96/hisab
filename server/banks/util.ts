@@ -1,4 +1,4 @@
-import type { ParseResult } from './types.ts';
+import type { Email, ParseResult } from './types.ts';
 
 /** Matches `AED 1,234.50`, `Rs.950.00`, `INR 1,23,456.70`. Two groups: currency, number. */
 export const MONEY = String.raw`(Rs\.?|₹|[A-Z]{3})\s*([\d,]+(?:\.\d+)?)`;
@@ -51,12 +51,11 @@ const NOT_A_PAYMENT = new RegExp(
   'i',
 );
 
-/* Statements and reminders mention purchases in general. Footers mention statements under real alerts, so what the email says happened decides. */
-const NOTICE = /\b(is due on|e-?statement)\b/i;
-const MONEY_MOVED = new RegExp(String.raw`\b(?:spent|debited|deducted|withdrawn|used for a transaction|made a transaction|cheque\b.*\bcleared|(?:purchase|withdrawal|refund|reversal) of ${MONEY})`, 'i');
+/* Read from the subject only: the body of a real alert can carry a footer about statements or a due date. */
+const NOTICE = /\b(statement|due)\b/i;
 
 /** For anything no pattern matched. */
-export function skipOrUnread(text: string, about: RegExp): ParseResult {
-  if (NOT_A_PAYMENT.test(text) || (NOTICE.test(text) && !MONEY_MOVED.test(text))) return { type: 'skip' };
+export function skipOrUnread({ subject, text }: Email, about: RegExp): ParseResult {
+  if (NOT_A_PAYMENT.test(text) || NOTICE.test(subject)) return { type: 'skip' };
   return LOOKS_LIKE_SPENDING.test(text) && HAS_MONEY.test(text) && about.test(text) ? { type: 'unread' } : { type: 'skip' };
 }

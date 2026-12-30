@@ -18,14 +18,15 @@ export const hdfc: Bank = {
   timeZone: TZ,
   // Indian banks moved to .bank.in addresses in 2026. The older ones matter for past alerts.
   senders: ['alerts@hdfcbank.bank.in', 'alerts@hdfcbank.net'],
-  parse({ text }) {
+  parse(email) {
+    const { text } = email;
     let m = text.match(HDFC_USED);
     if (m) return card('purchase', m[2]!, m[3]!, m[1]!, m[4]!, isoDate(m[5]!, m[6]!, m[7]!));
     m = text.match(HDFC_DEBITED);
     if (m) return card('purchase', m[1]!, m[2]!, m[3]!, m[4]!, isoDate(m[5]!, m[6]!, m[7]!));
     // The same sender reports savings account payments, which are not covered yet.
     if (/(debited from|credited to) your (HDFC Bank )?(account|a\/c)/i.test(text)) return { type: 'skip' };
-    return skipOrUnread(text, /credit card/i);
+    return skipOrUnread(email, /credit card/i);
   },
 };
 
@@ -37,14 +38,15 @@ export const icici: Bank = {
   name: 'ICICI Bank',
   timeZone: TZ,
   senders: ['credit_cards@icici.bank.in', 'credit_cards@icicibank.com'],
-  parse({ text }) {
+  parse(email) {
+    const { text } = email;
     // The time in these alerts is on a 12-hour clock with no AM or PM, so only the date is used.
     let m = text.match(ICICI_USED);
     if (m) return card('purchase', m[2]!, m[3]!, m[1]!, m[7]!, isoDate(m[5]!, m[4]!, m[6]!));
     m = text.match(ICICI_REVERSAL);
     if (m) return card('refund', m[1]!, m[2]!, m[3]!, 'Card reversal', isoDate(m[5]!, m[4]!, m[6]!), true);
     if (/We have received payment of|converted the purchase/.test(text)) return { type: 'skip' };
-    return skipOrUnread(text, /credit card/i);
+    return skipOrUnread(email, /credit card/i);
   },
 };
 
@@ -55,9 +57,10 @@ export const sbiCard: Bank = {
   name: 'SBI Card',
   timeZone: TZ,
   senders: ['onlinesbicard@sbicard.com'],
-  parse({ text }) {
+  parse(email) {
+    const { text } = email;
     const m = text.match(SBI_SPENT);
     if (m) return card('purchase', m[1]!, m[2]!, m[3]!, m[4]!, isoDate(m[5]!, m[6]!, m[7]!));
-    return skipOrUnread(text, /credit card/i);
+    return skipOrUnread(email, /credit card/i);
   },
 };
