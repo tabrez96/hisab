@@ -9,7 +9,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "key": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\""
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
