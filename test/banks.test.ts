@@ -52,6 +52,10 @@ describe('Indian credit cards', () => {
     const html = 'Rs. 900 for every purchase on Credit Card 4321 is due on 05-06-2026.';
     expect(parse({ from: 'alerts@hdfcbank.bank.in', subject, html, receivedAt: new Date(), senderVerified: true }).type).toBe('skip');
   });
+  it('does not take "due to" in a subject for a reminder', () => {
+    const html = 'Rs. 100 has been debited to Credit Card 4321.';
+    expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: 'Credit Card debited due to annual fee', html, receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
+  });
   it.each(['OTP: 123456 for a purchase of Rs. 100 on your credit card 4321.', 'OTP for your purchase of Rs. 10 on Credit Card 4321 is 123456.', 'Use 123456 as OTP for a purchase of Rs. 10 on Credit Card 4321.', 'Your purchase of Rs. 10 on Credit Card 4321 was declined.'])('skips "%s"', (html) => {
     expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: '', html, receivedAt: new Date(), senderVerified: true }).type).toBe('skip');
   });

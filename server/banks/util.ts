@@ -52,7 +52,7 @@ const NOT_A_PAYMENT = new RegExp(
 );
 
 /* Read from the subject only: the body of a real alert can carry a footer about statements or a due date. */
-const NOTICE = /\b(statement|due)\b/i;
+const NOTICE = /\b(statement|due(?! to\b))\b/i;
 
 /** For anything no pattern matched. */
 export function skipOrUnread({ subject, text }: Email, about: RegExp): ParseResult {
