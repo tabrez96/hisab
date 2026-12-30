@@ -83,3 +83,34 @@ describe('several accounts at one bank', () => {
     expect(ledger.listTransactions(db, { currency: 'AED' }).transactions[0]).toMatchObject({ merchant: 'Meera Nair', account: 'Emirates NBD savings ••3301' });
   });
 });
+
+describe('repeats', () => {
+  const result = (amountMinor: number) => ({
+    type: 'transaction' as const,
+    tx: { accountKind: 'savings' as const, digits: '1101', date: '2026-12-01', merchant: 'Booknook', amountMinor, currency: 'AED', kind: 'purchase' as const },
+  });
+  const spent = () => ledger.monthTotals(db, { month: '2026-12', currency: 'AED' }).net;
+
+  it('counts an email once however often it is applied', () => {
+    const ref = email('alert');
+    for (let i = 0; i < 3; i++) expect(ledger.apply(db, ref, result(5000))).toBe(true);
+    expect(spent()).toBe(50);
+  });
+  it('records an email that could not be read before', () => {
+    const ref = email('alert');
+    ledger.apply(db, ref, { type: 'unread' });
+    ledger.apply(db, ref, result(5000));
+    expect(spent()).toBe(50);
+    expect(ledger.unreadEmails(db)).toEqual([]);
+  });
+  it('warns of a possible repeat within five minutes, whichever email is applied first', () => {
+    const warnings = (minutes: number) => {
+      const amount = 1000 + next;
+      const ref = email('alert');
+      ledger.apply(db, ref, result(amount));
+      ledger.apply(db, { ...email('alert'), receivedAt: ref.receivedAt + minutes * 60_000 }, result(amount));
+      return ledger.listTransactions(db, { currency: 'AED' }).transactions.filter((t) => t.amount === amount / 100 && t.possibleDuplicate).length;
+    };
+    expect([3, -3, 120, -120].map(warnings)).toEqual([1, 1, 0, 0]);
+  });
+});

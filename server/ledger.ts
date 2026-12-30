@@ -120,9 +120,14 @@ function recordTransaction(db: Db, ref: MessageRef, tx: ParsedTransaction): numb
   );
 }
 
-/** Applies one email's result. Returns false if a payee has no transfer to attach to yet. */
+/**
+ * Applies one email's result. Returns false if a payee has no transfer to attach to yet.
+ * An email already recorded changes nothing, so it is safe to apply one again. One that
+ * was not read before is applied, since a newer parser may understand it.
+ */
 export function apply(db: Db, ref: MessageRef, result: ParseResult): boolean {
   return db.transaction((): boolean => {
+    if (db.prepare(`SELECT 1 FROM processed WHERE mailbox = ? AND message_id = ? AND outcome = 'recorded'`).get(ref.mailbox, ref.id)) return true;
     if (result.type === 'transaction') {
       markProcessed(db, ref, 'recorded', recordTransaction(db, ref, result.tx));
     } else if (result.type === 'payee') {
@@ -223,7 +228,7 @@ export function listTransactions(db: Db, f: TransactionFilter): { total: number;
     .prepare(
       `SELECT t.id, t.occurred_on, t.merchant, ${SIGNED} AS signed, t.currency, t.kind, a.bank, a.kind AS account_kind, a.digits, ${UNCLEAR} AS unclear, c.id AS category_id, c.name AS category, ${COUNTED} AS counted,
         EXISTS (SELECT 1 FROM transactions o WHERE o.account_id = t.account_id AND o.amount_minor = t.amount_minor AND o.currency = t.currency
-          AND o.kind = t.kind AND o.merchant_key = t.merchant_key AND o.occurred_on = t.occurred_on AND o.id < t.id AND t.received_at - o.received_at <= ${5 * MINUTES}) AS duplicate
+          AND o.kind = t.kind AND o.merchant_key = t.merchant_key AND o.occurred_on = t.occurred_on AND o.id < t.id AND abs(t.received_at - o.received_at) <= ${5 * MINUTES}) AS duplicate
        ${from} ORDER BY t.occurred_on DESC, t.received_at DESC, t.id DESC LIMIT @limit OFFSET @offset`,
     )
     .all({ ...params, limit: Math.min(f.limit ?? 50, 200), offset: f.offset ?? 0 }) as Record<string, any>[];
