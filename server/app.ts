@@ -217,7 +217,7 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
         if (!leaving.has(userId)) throw error;
       }
       if (leaving.has(userId)) {
-        const givenBack = !tokens.refresh_token || (await revokeToken(tokens.refresh_token));
+        const givenBack = await revokeToken(tokens.refresh_token ?? tokens.access_token);
         throw new ledger.UserError(givenBack ? PROBLEMS.deleted : PROBLEMS.deletedNotRevoked);
       }
       store.user(userId).prepare(

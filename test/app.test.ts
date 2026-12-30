@@ -80,15 +80,14 @@ describe('signing in through Google', () => {
   it('signs in, then connects a Gmail only to the account that asked', async () => {
     const real = await buildApp({ config: { ...config, allowedEmails: new Set(['a@example.com']) }, store, syncer, revokeToken: async (t) => (revoked.push(t), t !== 'late-keep') });
     let nonce = '';
-    let beforeAddress = async (): Promise<unknown> => undefined;
+    let before = async (_answer: 'token' | 'address'): Promise<unknown> => undefined;
     let email = 'a@example.com';
-    let refresh = TOKEN;
+    let refresh: string | undefined = TOKEN;
     const scope = 'https://www.googleapis.com/auth/gmail.readonly';
     vi.stubGlobal('fetch', async (url: string | URL) => {
-      if (!String(url).includes('/token')) {
-        await beforeAddress();
-        return Response.json({ emailAddress: 'alerts@example.com' });
-      }
+      const answer = String(url).includes('/token') ? 'token' : 'address';
+      await before(answer);
+      if (answer === 'address') return Response.json({ emailAddress: 'alerts@example.com' });
       const claims = { iss: 'https://accounts.google.com', aud: 'id', nonce, exp: Date.now() / 1000 + 60, sub: email, email, email_verified: true };
       return Response.json({ access_token: 'at', refresh_token: refresh, scope, id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` });
     });
@@ -117,21 +116,23 @@ describe('signing in through Google', () => {
       // The account is deleted while Google is still answering about another Gmail, whether or not that answer is any good.
       email = 'a@example.com';
       const stop = vi.spyOn(syncer, 'stop');
-      for (const [token, fails, ok] of [['late-1', false, true], ['late-2', true, true], ['late-keep', true, false]] as const) {
+      for (const [token, fails, ok] of [['late-1', false, true], ['late-2', true, true], [undefined, false, true], ['late-keep', true, false]] as const) {
         const mine = { authorization: `Bearer ${(await login()).json().token}` };
         refresh = token;
         const late = { code: (await trip('gmail')).link.get('code'), verifier: VERIFIER };
         let deletion: Promise<unknown> = Promise.resolve();
         stop.mockClear();
-        beforeAddress = async () => {
+        before = async (asked) => {
+          if (asked !== (token ? 'address' : 'token')) return;
           deletion = real.inject({ method: 'DELETE', url: '/api/account', headers: mine }).then((r) => r.json());
           await vi.waitFor(() => expect(stop).toHaveBeenCalled());
           if (fails) throw new Error('no answer');
         };
         const answer = await real.inject({ method: 'POST', url: '/api/gmail', headers: mine, payload: late });
+        before = async () => undefined;
         expect(answer.json().error).toContain(ok ? 'has been deleted.' : 'Remove Hisab from');
         expect(await deletion).toEqual({ revoked: ok });
-        expect(revoked).toContain(token);
+        expect(revoked).toContain(token ?? 'at');
       }
       expect(store.userIds()).toEqual([]);
     } finally {
