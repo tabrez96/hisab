@@ -78,14 +78,19 @@ describe('privacy', () => {
 
 describe('signing in through Google', () => {
   it('signs in, then connects a Gmail only to the account that asked', async () => {
-    const real = await buildApp({ config: { ...config, allowedEmails: new Set(['a@example.com']) }, store, syncer });
+    const real = await buildApp({ config: { ...config, allowedEmails: new Set(['a@example.com']) }, store, syncer, revokeToken: async (t) => (revoked.push(t), true) });
     let nonce = '';
+    let beforeAddress = async (): Promise<unknown> => undefined;
     let email = 'a@example.com';
+    let refresh = TOKEN;
     const scope = 'https://www.googleapis.com/auth/gmail.readonly';
     vi.stubGlobal('fetch', async (url: string | URL) => {
-      if (!String(url).includes('/token')) return Response.json({ emailAddress: 'alerts@example.com' });
+      if (!String(url).includes('/token')) {
+        await beforeAddress();
+        return Response.json({ emailAddress: 'alerts@example.com' });
+      }
       const claims = { iss: 'https://accounts.google.com', aud: 'id', nonce, exp: Date.now() / 1000 + 60, sub: email, email, email_verified: true };
-      return Response.json({ access_token: 'at', refresh_token: TOKEN, scope, id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` });
+      return Response.json({ access_token: 'at', refresh_token: refresh, scope, id_token: `x.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x` });
     });
     try {
       const trip = async (purpose: string, answer = 'code=g') => {
@@ -108,6 +113,14 @@ describe('signing in through Google', () => {
       expect((await trip('gmail', 'error=access_denied')).link.get('problem')).toContain('not given permission');
       email = 'stranger@example.com';
       expect((await login()).json().error).toContain('invite only');
+
+      // The account is deleted while Google is still answering about a second Gmail.
+      refresh = 'late-token';
+      const late = { code: (await trip('gmail')).link.get('code'), verifier: VERIFIER };
+      beforeAddress = () => real.inject({ method: 'DELETE', url: '/api/account', headers });
+      const answer = await real.inject({ method: 'POST', url: '/api/gmail', headers, payload: late });
+      expect([answer.statusCode, answer.json().error]).toEqual([400, 'This account has been deleted.']);
+      expect(revoked).toEqual([TOKEN, 'late-token']);
     } finally {
       vi.unstubAllGlobals();
       await real.close();

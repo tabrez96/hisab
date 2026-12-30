@@ -26,6 +26,8 @@ const PROBLEMS = {
   cancelled: 'Nothing was changed, because Google was not given permission.',
   notInvited: 'This Hisab is invite only, and that Google account is not on its list. Ask whoever runs it to add you.',
   gmailNotAllowed: 'Google did not give Hisab permission to read Gmail. Connect again and tick the box that allows reading your email.',
+  deleted: 'This account has been deleted.',
+  deletedNotRevoked: 'This account has been deleted, but Google could not be told. Remove Hisab from the third-party apps in your Google account.',
   google: 'Google could not finish that. Try again in a minute.',
 };
 
@@ -200,6 +202,8 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
 
   await app.register(async (api) => {
     const users = new WeakMap<FastifyRequest, User>();
+    /** Accounts deleted, or being deleted, since the server started. */
+    const leaving = new Set<string>();
     api.addHook('onRequest', async (req, reply) => {
       reply.header('cache-control', 'no-store');
       // Never a cookie, so no other site can make a browser call this.
@@ -278,6 +282,9 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
       // Google lets people untick the Gmail box and carry on.
       if (!tokens.scope?.split(' ').includes(GMAIL_SCOPE) || !tokens.refresh_token) throw new ledger.UserError(PROBLEMS.gmailNotAllowed);
       const address = await fromGoogle('gmail', () => new GmailMailbox(tokens.access_token).address());
+      if (leaving.has(me(req).id)) {
+        throw new ledger.UserError((await revokeToken(tokens.refresh_token)) ? PROBLEMS.deleted : PROBLEMS.deletedNotRevoked);
+      }
       db(req).prepare(
         `INSERT INTO gmail_connections (email, refresh_token, created_at) VALUES (?, ?, ?)
          ON CONFLICT (email) DO UPDATE SET refresh_token = excluded.refresh_token, status = 'ok'`,
@@ -296,6 +303,7 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
     });
     api.delete('/account', async (req) => {
       const user = me(req);
+      leaving.add(user.id); // From here, a Gmail still being connected gives its access back.
       await syncer.stop(user.id);
       const tokens = db(req).prepare('SELECT refresh_token FROM gmail_connections').pluck().all() as string[];
       const revoked = await Promise.all(tokens.map(revokeToken));

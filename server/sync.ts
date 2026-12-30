@@ -16,6 +16,12 @@ export interface Progress {
   total: number;
 }
 
+interface Connection {
+  email: string;
+  token: string;
+  syncedThrough: number | null;
+}
+
 /** One email that breaks its parser must not hold up the rest, now and at every later sync. */
 function parseSafely(bank: Bank, email: FetchedEmail): ParseResult {
   try {
@@ -86,34 +92,32 @@ export class Syncer {
 
   private async syncAll(userId: string): Promise<void> {
     const db = this.store.user(userId);
-    const connections = db.prepare(`SELECT email FROM gmail_connections WHERE status <> 'reconnect'`).pluck();
+    const connections = db.prepare(`SELECT email, refresh_token AS token, synced_through AS syncedThrough FROM gmail_connections WHERE status <> 'reconnect'`);
     const done = new Set<string>();
-    // Asked again after each one, since a Gmail can be connected or removed meanwhile.
+    // Asked again after each one, since a Gmail can be connected, reconnected or removed meanwhile.
     for (;;) {
-      const email = (connections.all() as string[]).find((e) => !done.has(e));
-      if (!email) return;
-      done.add(email);
+      const connection = (connections.all() as Connection[]).find((c) => !done.has(`${c.email} ${c.token}`));
+      if (!connection) return;
+      done.add(`${connection.email} ${connection.token}`);
       let status = 'ok';
       try {
-        await this.syncMailbox(userId, email);
+        await this.syncMailbox(userId, connection);
       } catch (error) {
         // Google says invalid_grant when access has been removed or has run out.
         status = (error instanceof GoogleError && error.code === 'invalid_grant') || (error as { code?: string }).code === 'gmail_401' ? 'reconnect' : 'error';
         log('mailbox_sync_failed', { status, ...errorFields(error) });
       }
       if (this.stopped.has(userId)) return;
-      db.prepare('UPDATE gmail_connections SET status = ?, last_synced_at = CASE ? WHEN \'ok\' THEN ? ELSE last_synced_at END WHERE email = ?').run(status, status, Date.now(), email);
+      db.prepare('UPDATE gmail_connections SET status = ?, last_synced_at = CASE ? WHEN \'ok\' THEN ? ELSE last_synced_at END WHERE email = ? AND refresh_token = ?').run(status, status, Date.now(), connection.email, connection.token);
     }
   }
 
-  private async syncMailbox(userId: string, email: string): Promise<void> {
+  private async syncMailbox(userId: string, { email, token, syncedThrough }: Connection): Promise<void> {
     const db = this.store.user(userId);
-    const conn = db.prepare('SELECT refresh_token, synced_through FROM gmail_connections WHERE email = ?').get(email) as { refresh_token: string; synced_through: number | null } | undefined;
-    if (!conn) return;
-    const mailbox = await this.openMailbox(conn.refresh_token);
+    const mailbox = await this.openMailbox(token);
     const startedAt = Date.now();
     // Looks back three days past the last sync, since mail can arrive late.
-    const after = new Date(conn.synced_through ? conn.synced_through - 3 * DAY : startedAt - this.config.backfillDays * DAY);
+    const after = new Date(syncedThrough ? syncedThrough - 3 * DAY : startedAt - this.config.backfillDays * DAY);
 
     const seen = new Set(db.prepare('SELECT message_id FROM processed WHERE mailbox = ?').pluck().all(email) as string[]);
     const retry = db.prepare(`SELECT message_id FROM processed WHERE mailbox = ? AND outcome = 'unread' AND parser_version < ? ORDER BY received_at`).pluck().all(email, PARSER_VERSION) as string[];
@@ -150,7 +154,7 @@ export class Syncer {
     // A payee whose transfer never came is worth telling the user about, but give a late email an hour.
     for (const w of waiting) if (startedAt - w.ref.receivedAt > 3_600_000) markProcessed(db, w.ref, 'unread');
 
-    db.prepare('UPDATE gmail_connections SET synced_through = ? WHERE email = ?').run(startedAt, email);
+    db.prepare('UPDATE gmail_connections SET synced_through = ? WHERE email = ? AND refresh_token = ?').run(startedAt, email, token);
     log('mailbox_synced', { emails: ids.length, ms: Date.now() - startedAt });
   }
 }

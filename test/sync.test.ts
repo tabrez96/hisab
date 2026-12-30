@@ -3,7 +3,7 @@ import { sbiCard } from '../server/banks/indian-cards.ts';
 import { GoogleError } from '../server/google.ts';
 import * as ledger from '../server/ledger.ts';
 import { sample } from '../server/samples.ts';
-import { all, config, failGmail, logs, newUser, receive, store } from './harness.ts';
+import { TOKEN, all, config, failGmail, logs, newUser, receive, store } from './harness.ts';
 import { Syncer } from '../server/sync.ts';
 
 describe('recording', () => {
@@ -73,6 +73,19 @@ describe('shutting down', () => {
     }));
     await extra.sync(user.id);
     expect(db.prepare('SELECT count(*) FROM gmail_connections WHERE last_synced_at > 0').pluck().get()).toBe(2);
+  });
+  it('leaves a Gmail reconnected during a sync alone when the old access fails', async () => {
+    const { user, db } = newUser();
+    const opened: string[] = [];
+    const extra = new Syncer(config, store, async (token) => {
+      opened.push(token);
+      if (token === 'new') return { list: async () => [], get: async () => null };
+      db.prepare(`UPDATE gmail_connections SET refresh_token = 'new'`).run();
+      throw new GoogleError('invalid_grant');
+    });
+    await extra.sync(user.id);
+    expect(opened).toEqual([TOKEN, 'new']);
+    expect(db.prepare('SELECT status FROM gmail_connections').pluck().get()).toBe('ok');
   });
   it('starts nothing more once closed, even in the middle of a round', async () => {
     newUser('sub-1', 'a@example.com');
