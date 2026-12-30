@@ -8,6 +8,9 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env server/main.ts",
+    "demo": "DEMO=1 node server/main.ts",
+    "start": "node --env-file-if-exists=.env server/main.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "key": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\""
@@ -21,6 +24,7 @@
   "dependencies": {
     "@fastify/cookie": "^11.1.6",
     "@fastify/rate-limit": "^11.3.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "better-sqlite3-multiple-ciphers": "^13.2.0",
     "fastify": "^5.12.10",
     "zod": "^4.6.7"
