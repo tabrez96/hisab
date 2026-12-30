@@ -38,7 +38,7 @@ describe('Indian credit cards', () => {
     expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: '', html: 'You spent Rs. 100 using HDFC Bank Credit Card 4321', receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
   });
   it('is not put off by safety advice printed under an alert', () => {
-    const advice = 'Never share your OTP with anyone. We never ask for a one-time password. If a payment is not yours, it may be declined.';
+    const advice = 'Never share your OTP with anyone. We never ask for a one-time password. If a payment is not yours, it may be declined. Never share your OTP, even if the caller says your card number is 4321.';
     for (const from of ['alerts@hdfcbank.bank.in', 'credit_cards@icici.bank.in', 'onlinesbicard@sbicard.com']) {
       expect(parse({ from, subject: '', html: `You spent Rs. 100 using Credit Card 4321. ${advice}`, receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
     }

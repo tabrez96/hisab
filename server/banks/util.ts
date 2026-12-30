@@ -47,7 +47,7 @@ const HAS_MONEY = new RegExp(MONEY);
 /* A code being given, or a payment that failed. Not the "never share your OTP" printed under real alerts. */
 const OTP = '(?:OTP|one[- ]time password)';
 const NOT_A_PAYMENT = new RegExp(
-  String.raw`\b(?:\d{4,8} (?:is|as) (?:your |the )?${OTP}|${OTP}\b(?:[^.]|Rs\.|\.\d){0,80}? is:? ?\d{4,8}|(?:is|was|been) (?:declined|unsuccessful)|is due on|e-?statement)\b`,
+  String.raw`\b(?:\d{4,8} (?:is|as) (?:your |the )?${OTP}|${OTP}(?: (?:for|to)\b(?:[^.]|Rs\.|\.\d){0,80}?)? is:? ?\d{4,8}|(?:is|was|been) (?:declined|unsuccessful)|is due on|e-?statement)\b`,
   'i',
 );
 
