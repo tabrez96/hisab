@@ -78,7 +78,7 @@ describe('privacy', () => {
 
 describe('signing in through Google', () => {
   it('signs in, then connects a Gmail only to the account that asked', async () => {
-    const real = await buildApp({ config: { ...config, allowedEmails: new Set(['a@example.com']) }, store, syncer, revokeToken: async (t) => (revoked.push(t), true) });
+    const real = await buildApp({ config: { ...config, allowedEmails: new Set(['a@example.com']) }, store, syncer, revokeToken: async (t) => (revoked.push(t), t !== 'late-keep') });
     let nonce = '';
     let beforeAddress = async (): Promise<unknown> => undefined;
     let email = 'a@example.com';
@@ -114,13 +114,26 @@ describe('signing in through Google', () => {
       email = 'stranger@example.com';
       expect((await login()).json().error).toContain('invite only');
 
-      // The account is deleted while Google is still answering about a second Gmail.
-      refresh = 'late-token';
-      const late = { code: (await trip('gmail')).link.get('code'), verifier: VERIFIER };
-      beforeAddress = () => real.inject({ method: 'DELETE', url: '/api/account', headers });
-      const answer = await real.inject({ method: 'POST', url: '/api/gmail', headers, payload: late });
-      expect([answer.statusCode, answer.json().error]).toEqual([400, 'This account has been deleted.']);
-      expect(revoked).toEqual([TOKEN, 'late-token']);
+      // The account is deleted while Google is still answering about another Gmail, whether or not that answer is any good.
+      email = 'a@example.com';
+      const stop = vi.spyOn(syncer, 'stop');
+      for (const [token, fails, ok] of [['late-1', false, true], ['late-2', true, true], ['late-keep', true, false]] as const) {
+        const mine = { authorization: `Bearer ${(await login()).json().token}` };
+        refresh = token;
+        const late = { code: (await trip('gmail')).link.get('code'), verifier: VERIFIER };
+        let deletion: Promise<unknown> = Promise.resolve();
+        stop.mockClear();
+        beforeAddress = async () => {
+          deletion = real.inject({ method: 'DELETE', url: '/api/account', headers: mine }).then((r) => r.json());
+          await vi.waitFor(() => expect(stop).toHaveBeenCalled());
+          if (fails) throw new Error('no answer');
+        };
+        const answer = await real.inject({ method: 'POST', url: '/api/gmail', headers: mine, payload: late });
+        expect(answer.json().error).toContain(ok ? 'has been deleted.' : 'Remove Hisab from');
+        expect(await deletion).toEqual({ revoked: ok });
+        expect(revoked).toContain(token);
+      }
+      expect(store.userIds()).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
       await real.close();

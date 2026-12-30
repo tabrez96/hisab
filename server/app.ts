@@ -204,6 +204,29 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
     const users = new WeakMap<FastifyRequest, User>();
     /** Accounts deleted, or being deleted, since the server started. */
     const leaving = new Set<string>();
+    /** Gmails being connected now, which a deletion waits for. */
+    const links = new Set<{ userId: string; done: Promise<string> }>();
+    const connectGmail = async (userId: string, googleCode: string, pending: PendingAuth): Promise<string> => {
+      const tokens = await fromGoogle('gmail', () => exchangeCode(config, googleCode, pending.verifier));
+      let address = '';
+      try {
+        // Google lets people untick the Gmail box and carry on.
+        if (!tokens.scope?.split(' ').includes(GMAIL_SCOPE) || !tokens.refresh_token) throw new ledger.UserError(PROBLEMS.gmailNotAllowed);
+        address = await fromGoogle('gmail', () => new GmailMailbox(tokens.access_token).address());
+      } catch (error) {
+        if (!leaving.has(userId)) throw error;
+      }
+      if (leaving.has(userId)) {
+        const givenBack = !tokens.refresh_token || (await revokeToken(tokens.refresh_token));
+        throw new ledger.UserError(givenBack ? PROBLEMS.deleted : PROBLEMS.deletedNotRevoked);
+      }
+      store.user(userId).prepare(
+        `INSERT INTO gmail_connections (email, refresh_token, created_at) VALUES (?, ?, ?)
+         ON CONFLICT (email) DO UPDATE SET refresh_token = excluded.refresh_token, status = 'ok'`,
+      ).run(address, tokens.refresh_token, Date.now());
+      void syncer.sync(userId).catch((e) => log('sync_failed', errorFields(e)));
+      return address;
+    };
     api.addHook('onRequest', async (req, reply) => {
       reply.header('cache-control', 'no-store');
       // Never a cookie, so no other site can make a browser call this.
@@ -278,19 +301,15 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
     api.post('/gmail', async (req) => {
       const { code, verifier } = z.object({ code: z.string().max(4000), verifier: z.string().max(200) }).parse(req.body);
       const { googleCode, pending } = openAppCode(code, verifier, 'gmail');
-      const tokens = await fromGoogle('gmail', () => exchangeCode(config, googleCode, pending.verifier));
-      // Google lets people untick the Gmail box and carry on.
-      if (!tokens.scope?.split(' ').includes(GMAIL_SCOPE) || !tokens.refresh_token) throw new ledger.UserError(PROBLEMS.gmailNotAllowed);
-      const address = await fromGoogle('gmail', () => new GmailMailbox(tokens.access_token).address());
-      if (leaving.has(me(req).id)) {
-        throw new ledger.UserError((await revokeToken(tokens.refresh_token)) ? PROBLEMS.deleted : PROBLEMS.deletedNotRevoked);
+      const userId = me(req).id;
+      if (leaving.has(userId)) throw new ledger.UserError(PROBLEMS.deleted);
+      const link = { userId, done: connectGmail(userId, googleCode, pending) };
+      links.add(link);
+      try {
+        return { email: await link.done };
+      } finally {
+        links.delete(link);
       }
-      db(req).prepare(
-        `INSERT INTO gmail_connections (email, refresh_token, created_at) VALUES (?, ?, ?)
-         ON CONFLICT (email) DO UPDATE SET refresh_token = excluded.refresh_token, status = 'ok'`,
-      ).run(address, tokens.refresh_token, Date.now());
-      void syncer.sync(me(req).id).catch((e) => log('sync_failed', errorFields(e)));
-      return { email: address };
     });
     api.delete('/gmail/:email', async (req) => {
       const email = (req.params as { email: string }).email;
@@ -304,12 +323,14 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
     api.delete('/account', async (req) => {
       const user = me(req);
       leaving.add(user.id); // From here, a Gmail still being connected gives its access back.
+      const unfinished = Promise.allSettled([...links].filter((l) => l.userId === user.id).map((l) => l.done));
       await syncer.stop(user.id);
       const tokens = db(req).prepare('SELECT refresh_token FROM gmail_connections').pluck().all() as string[];
-      const revoked = await Promise.all(tokens.map(revokeToken));
+      const kept = (await unfinished).some((l) => l.status === 'rejected' && (l.reason as Error).message === PROBLEMS.deletedNotRevoked);
+      const revoked = (await Promise.all(tokens.map(revokeToken))).every(Boolean) && !kept;
       store.deleteUser(user.id);
-      log('account_deleted', { gmail_revoked: revoked.every(Boolean) });
-      return { revoked: revoked.every(Boolean) };
+      log('account_deleted', { gmail_revoked: revoked });
+      return { revoked };
     });
   }, { prefix: '/api' });
 
