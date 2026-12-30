@@ -21,6 +21,10 @@ describe('merchants', () => {
     ['METRO TAXI', 'Metro Taxi', 'transport'],
     ['POS*BLUE PALM SUPERMARK', 'Blue Palm Supermark', 'groceries'],
     ['CHOCOLATE HOUSE', 'Chocolate House', 'other'],
+    ['JIO MART', 'Reliance', 'groceries'],
+    ['SWIGGY INSTA MART', 'Swiggy Instamart', 'groceries'],
+    ['JIOMART', 'Reliance', 'groceries'],
+    ['JIO PREPAID', 'Jio', 'bills'],
     ['GRAND MART', 'Grand Mart', 'groceries'],
     ['PAGODA RESTAURANT', 'Pagoda Restaurant', 'dining'],
     ['PARK INN HOTEL', 'Park Inn Hotel', 'travel'],
@@ -32,6 +36,7 @@ describe('merchants', () => {
   ])('%s is %s, %s', (raw, name, category) => expect(id(raw)).toMatchObject({ name, category }));
   it('gives every spelling of a known merchant one key, and different merchants their own', () => {
     expect(id('BURGERKING').key).toBe(id('Burger King 0042').key);
+    for (const spelling of ['DU TELECOM', 'DUTELECOM']) expect(id(spelling).key).toBe(id('DU').key);
     expect(id('BURGER KING').key).not.toBe(id('KFC').key);
     expect(id('FIRST INSURANCE').key).not.toBe(id('SECOND INSURANCE').key);
     expect(id('CITY PARKING').key).not.toBe(id('MALL PARKING').key);

@@ -28,7 +28,7 @@ type Rule = [string | string[], CategoryKey, string?];
 
 const NAMED: Rule[] = [
   // Food delivery and groceries
-  [['swiggy instamart', 'instamart', 'swiggy grocery'], 'groceries', 'Swiggy Instamart'],
+  [['swiggy insta mart', 'insta mart', 'swiggy grocery'], 'groceries', 'Swiggy Instamart'],
   ['swiggy dineout', 'dining', 'Swiggy Dineout'],
   ['swiggy', 'dining', 'Swiggy'],
   [['zomato', 'eternal limited'], 'dining', 'Zomato'],
@@ -36,7 +36,7 @@ const NAMED: Rule[] = [
   ['zepto', 'groceries', 'Zepto'],
   ['big basket', 'groceries', 'BigBasket'],
   [['avenue supermarts', 'd mart'], 'groceries', 'DMart'],
-  [['jiomart', 'reliance fresh', 'reliance smart'], 'groceries', 'Reliance'],
+  [['jio mart', 'reliance fresh', 'reliance smart'], 'groceries', 'Reliance'],
   [['max hypermarket', 'spar hyper'], 'groceries', 'SPAR'],
   ['amazon pay in grocery', 'groceries', 'Amazon Grocery'],
   [['amazon grocery', 'amazon fresh', 'amazon now'], 'groceries', 'Amazon Grocery'],
@@ -64,7 +64,7 @@ const NAMED: Rule[] = [
   ['uber eats', 'dining', 'Uber Eats'],
   ['uber', 'transport', 'Uber'],
   ['careem', 'transport', 'Careem'],
-  [['ola', 'olacabs', 'ani technologies'], 'transport', 'Ola'],
+  [['ola', 'ola cabs', 'ani technologies'], 'transport', 'Ola'],
   ['rapido', 'transport', 'Rapido'],
   [['rta', 'roads and transport authority', 'nol card'], 'transport', 'RTA'],
   [['salik'], 'transport', 'Salik'],
@@ -73,46 +73,51 @@ const NAMED: Rule[] = [
   ['eppco', 'fuel', 'EPPCO'],
   ['adnoc', 'fuel', 'ADNOC'],
   ['emarat', 'fuel', 'Emarat'],
-  [['indian oil', 'indianoil', 'iocl'], 'fuel', 'IndianOil'],
+  [['indian oil', 'iocl'], 'fuel', 'IndianOil'],
   [['bharat petroleum', 'bpcl'], 'fuel', 'Bharat Petroleum'],
   [['hindustan petroleum', 'hpcl'], 'fuel', 'Hindustan Petroleum'],
   ['nayara energy', 'fuel', 'Nayara'],
   ['make my trip', 'travel', 'MakeMyTrip'],
   ['irctc', 'travel', 'IRCTC'],
   ['red bus', 'travel', 'redBus'],
-  [['clear trip', 'goibibo', 'ixigo', 'easemytrip', 'yatra online', 'musafir'], 'travel'],
+  [['clear trip', 'goibibo', 'ixigo', 'ease my trip', 'yatra online', 'musafir'], 'travel'],
   [['booking com', 'agoda', 'airbnb', 'oyo rooms', 'expedia'], 'travel'],
-  [['indigo airlines', 'interglobe', 'goindigo'], 'travel', 'IndiGo'],
+  [['indigo airlines', 'interglobe', 'go indigo'], 'travel', 'IndiGo'],
   [['emirates airline', 'etihad air', 'fly dubai', 'air arabia', 'air india', 'akasa air', 'spice jet', 'vistara'], 'travel'],
 
   // Bills
   [['airtel', 'bharti a'], 'bills', 'Airtel'],
   [['reliance jio', 'jio prepaid', 'jio postpaid', 'jio recharge', 'jio'], 'bills', 'Jio'],
   [['vodafone', 'vi postpaid', 'vi prepaid'], 'bills', 'Vi'],
-  [['bsnl', 'tangedco', 'tneb', 'bescom', 'msedcl', 'mahavitaran', 'tata power', 'adani electricity', 'bses'], 'bills'],
+  [['bsnl', 'bescom', 'tata power', 'adani electricity', 'bses'], 'bills'],
   [['amazon pay in utility', 'amazon pay in recharge', 'amazon pay in bill'], 'bills', 'Amazon Pay bills'],
   [['e&', 'etisalat'], 'bills', 'e&'],
   ['dewa', 'bills', 'DEWA'],
-  [['sewa', 'addc', 'tabreed', 'empower', 'du', 'du telecom', 'virgin mobile'], 'bills'],
+  [['du telecom', 'du'], 'bills', 'du'],
+  [['tangedco', 'tneb'], 'bills', 'TNEB'],
+  [['msedcl', 'mahavitaran'], 'bills', 'Mahavitaran'],
+  [['sewa', 'addc', 'tabreed', 'empower', 'virgin mobile'], 'bills'],
   [['sbi life', 'lic of india', 'hdfc life', 'icici prudential'], 'bills'],
 
   // Shopping and entertainment
   [['prime video', 'amazon prime'], 'entertainment', 'Amazon Prime'],
   [['amazon', 'amzn'], 'shopping', 'Amazon'],
   ['noon', 'shopping', 'Noon'],
-  ['flipkart', 'shopping', 'Flipkart'],
+  ['flip kart', 'shopping', 'Flipkart'],
   ['myntra', 'shopping', 'Myntra'],
   [['ajio', 'nykaa', 'meesho', 'tata cliq', 'croma', 'reliance digital', 'vijay sales', 'reliance trends', 'pantaloons', 'aditya birla', 'shoppers stop', 'westside', 'lifestyle international', 'decathlon', 'ikea', 'zara', 'sharaf dg', 'jumbo electronics', 'home centre', 'baby shop', 'first cry', 'namshi', 'shein', 'tamara', 'tabby', 'miniso', 'h&m', 'apple store'], 'shopping'],
   ['netflix', 'entertainment', 'Netflix'],
   ['spotify', 'entertainment', 'Spotify'],
   [['book my show', 'bigtree entertainment'], 'entertainment', 'BookMyShow'],
   [['pvr', 'inox', 'vox cinemas', 'reel cinemas', 'novo cinemas'], 'entertainment'],
-  [['hotstar', 'you tube', 'osn', 'shahid', 'steam games', 'steampowered', 'play station', 'nintendo', 'codashop', 'apple com bill', 'google play'], 'entertainment'],
+  [['hotstar', 'you tube', 'osn', 'shahid', 'play station', 'nintendo', 'codashop', 'apple com bill', 'google play'], 'entertainment'],
+  [['steam games', 'steam powered'], 'entertainment', 'Steam'],
 
   // Health
   [['apollo pharmacy', 'apollo hospital'], 'health', 'Apollo'],
   [['optival health', 'med plus'], 'health', 'MedPlus'],
-  [['netmeds', 'pharm easy', '1mg', 'aster pharmac', 'aster clinic', 'aster hospital', 'practo', 'cult fit', 'cure fit', 'fitness first', 'gymnation'], 'health'],
+  [['cult fit', 'cure fit'], 'health', 'Cult.fit'],
+  [['netmeds', 'pharm easy', '1mg', 'aster pharmac', 'aster clinic', 'aster hospital', 'practo', 'fitness first', 'gymnation'], 'health'],
 ];
 
 const GENERAL: Rule[] = [
@@ -125,7 +130,7 @@ const GENERAL: Rule[] = [
   [['airline', 'airways', 'hotel', 'resort', 'travels', 'tours'], 'travel'],
   [['electricity', 'telecom', 'broadband', 'water board', 'recharge', 'postpaid'], 'bills'],
   [['cinema', 'theatre', 'gaming'], 'entertainment'],
-  [['fashion', 'textile', 'garment', 'footwear', 'jewel', 'electronics', 'furniture', 'kidswear', 'silks', 'boutique'], 'shopping'],
+  [['fashion', 'textile', 'garment', 'foot wear', 'jewel', 'electronics', 'furniture', 'kids wear', 'silks', 'boutique'], 'shopping'],
 ];
 
 const words = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}&]+/gu, ' ').trim();
