@@ -10,6 +10,11 @@ describe('config', () => {
   it.each(['ten', '0', '-5', '1.5'])('refuses "%s" as a number of minutes', (value) => {
     expect(() => loadConfig({ ...env, SYNC_MINUTES: value })).toThrow('SYNC_MINUTES');
   });
+  it('refuses a wait or a port too large to work', () => {
+    expect(loadConfig({ ...env, SYNC_MINUTES: '1440' }).syncMinutes).toBe(1440);
+    expect(() => loadConfig({ ...env, SYNC_MINUTES: '1441' })).toThrow('SYNC_MINUTES');
+    expect(() => loadConfig({ ...env, PORT: '65536' })).toThrow('PORT');
+  });
   it('refuses a missing or short key, and plain http in production', () => {
     expect(() => loadConfig({ ...env, MASTER_KEY: '' })).toThrow('MASTER_KEY');
     expect(() => loadConfig({ ...env, MASTER_KEY: 'c2hvcnQ=' })).toThrow('MASTER_KEY');

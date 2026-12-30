@@ -29,13 +29,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (!value) throw new Error(`${name} is not set. See .env.example`);
     return value;
   };
-  // A value that is not a number would make the sync timer fire without a pause.
-  const count = (name: string, fallback: number): number => {
+  // A wait that is not a number, or is too long for a timer, would make the sync run without a pause.
+  const count = (name: string, fallback: number, most: number): number => {
     const value = Number(env[name] || fallback);
-    if (!Number.isInteger(value) || value < 1) throw new Error(`${name} must be a whole number, 1 or more`);
+    if (!Number.isInteger(value) || value < 1 || value > most) throw new Error(`${name} must be a whole number from 1 to ${most}`);
     return value;
   };
-  const port = count('PORT', 8787);
+  const port = count('PORT', 8787, 65_535);
   const publicUrl = (env.PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/+$/, '');
   if (env.NODE_ENV === 'production' && !publicUrl.startsWith('https://')) {
     throw new Error('PUBLIC_URL must start with https:// in production');
@@ -53,8 +53,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     googleClientId: demo ? '' : need('GOOGLE_CLIENT_ID'),
     googleClientSecret: demo ? '' : need('GOOGLE_CLIENT_SECRET'),
     allowedEmails: allowed.length ? new Set(allowed) : null,
-    syncMinutes: count('SYNC_MINUTES', 10),
-    backfillDays: count('BACKFILL_DAYS', 180),
+    syncMinutes: count('SYNC_MINUTES', 10, 1440),
+    backfillDays: count('BACKFILL_DAYS', 180, 3650),
     trustProxy: env.TRUST_PROXY === '1',
     demo,
   };

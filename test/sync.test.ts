@@ -17,7 +17,7 @@ describe('recording', () => {
   });
   it('sees one savings account however much of its number an email shows', async () => {
     const db = await receive([sample.enbdAtm('2026-11-02T21:55', '300.00'), sample.enbdOwnTransfer('2026-11-03T10:00', '10.00'), sample.enbdTransfer('2026-11-04T10:00', '20.00', 'Lina Aziz')]);
-    expect(new Set(all(db, 'AED').map((t) => t.account))).toEqual(new Set(['Emirates NBD savings ••1101']));
+    expect(all(db, 'AED').map((t) => t.account)).toEqual(Array(3).fill('Emirates NBD savings ••1101'));
   });
   it('drops a resent refund, and marks but keeps a repeat it cannot be sure of', async () => {
     const db = await receive([sample.enbdRefund('2026-05-02T10:16', '684.17', 'Namshi'), sample.enbdRefund('2026-05-02T10:20', '684.17', 'Namshi'), sample.sbi('2026-05-02T10:00', '1,645.82', 'BOOKNOOK'), sample.sbi('2026-05-02T10:01', '1,645.82', 'BOOKNOOK')]);
@@ -103,7 +103,7 @@ describe('categories', () => {
     expect(all(db, 'INR').map((t) => t.category)).toEqual(['Treats', 'Treats', 'Treats']);
     ledger.removeCategory(db, treats);
     await receive([sample.hdfc('2026-11-04T10:00', '40.00', 'SWIGGY FOOD')]);
-    expect(new Set(all(db, 'INR').map((t) => t.category))).toEqual(new Set(['Other']));
+    expect(all(db, 'INR').map((t) => [t.amount, t.category])).toEqual([[40, 'Other'], [30, 'Other'], [20, 'Other'], [10, 'Other']]);
   });
   it('sends new spending to Other once a built-in category is removed', async () => {
     const db = await receive([]);

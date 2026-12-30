@@ -39,19 +39,46 @@ function bodyOf(part: Part, type: string): string | null {
 }
 
 /**
+ * Gmail's results without quoted text and comments, which can repeat words the
+ * sender chose. Null if they are not written cleanly, so that nothing is guessed.
+ */
+function plainResults(value: string): string | null {
+  let plain = '';
+  let comments = 0;
+  let quoted = false;
+  for (const c of value) {
+    if (c === '\\') return null;
+    if (quoted) {
+      if (c === '"') quoted = false;
+      else if (comments && '();'.includes(c)) return null;
+    } else if (c === '"') quoted = true;
+    else if (c === '(') comments++;
+    else if (c === ')') {
+      if (--comments < 0) return null;
+    } else if (!comments) {
+      if (c === '[') return null;
+      plain += c;
+    }
+  }
+  return comments || quoted ? null : plain;
+}
+
+/**
  * A "From" line can be forged, so a fake alert could add fake spending. Gmail
  * records its own check in Authentication-Results; Gmail puts its header above any
  * the sender wrote, so only the first one is read.
  */
 export function isSenderVerified(headers: { name: string; value: string }[], from: string): boolean {
   const domain = from.split('@')[1]!;
-  const result = headers.find((h) => h.name.toLowerCase() === 'authentication-results')?.value.toLowerCase().replace(/\s+/g, ' ');
+  const header = headers.find((h) => h.name.toLowerCase() === 'authentication-results')?.value;
+  const result = header && plainResults(header)?.toLowerCase().replace(/\s+/g, ' ');
   if (!result?.startsWith('mx.google.com;')) return false;
   const checks = result.split(';').map((s) => s.trim());
-  const dmarc = checks.find((c) => c.startsWith('dmarc='));
+  const [dmarc, second] = checks.filter((c) => c.startsWith('dmarc='));
+  if (second) return false;
   const covers = (d: string | undefined): boolean => d !== undefined && (d === domain || domain.endsWith(`.${d}`));
-  if (dmarc) return dmarc.startsWith('dmarc=pass') && covers(dmarc.match(/header\.from=(\S+)/)?.[1]);
-  return checks.some((c) => c.startsWith('dkim=pass') && covers(c.match(/header\.i=\S*@(\S+)/)?.[1]));
+  if (dmarc) return /^dmarc=pass\b/.test(dmarc) && covers(dmarc.match(/header\.from=(\S+)/)?.[1]);
+  return checks.some((c) => /^dkim=pass\b/.test(c) && covers(c.match(/header\.i=\S*@(\S+)/)?.[1]));
 }
 
 export function toEmail(message: Message): FetchedEmail {
