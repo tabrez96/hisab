@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { sbiCard } from '../server/banks/indian-cards.ts';
 import { GoogleError } from '../server/google.ts';
 import * as ledger from '../server/ledger.ts';
 import { sample } from '../server/samples.ts';
-import { all, config, failGmail, newUser, receive, store } from './harness.ts';
+import { all, config, failGmail, logs, newUser, receive, store } from './harness.ts';
 import { Syncer } from '../server/sync.ts';
 
 describe('recording', () => {
@@ -32,6 +33,18 @@ describe('recording', () => {
     const db = await receive([{ ...sample.sbi('2026-05-02T10:00', '10.00', 'BOOKNOOK'), senderVerified: false }]);
     expect(all(db, 'INR')).toEqual([]);
     expect(ledger.unreadEmails(db)).toMatchObject([{ bank: 'SBI Card', unverified: true }]);
+  });
+  it('goes on past an email that breaks its parser, and lists it as unread', async () => {
+    const parse = vi.spyOn(sbiCard, 'parse').mockImplementationOnce(() => {
+      throw new Error('UNIQUE-BODY-TEXT');
+    });
+    const db = await receive([sample.sbi('2026-05-02T10:00', '10.00', 'BOOKNOOK'), sample.sbi('2026-05-03T10:00', '20.00', 'BOOKNOOK')]);
+    parse.mockRestore();
+    expect(all(db, 'INR').map((t) => t.amount)).toEqual([20]);
+    expect(ledger.unreadEmails(db)).toMatchObject([{ bank: 'SBI Card', unverified: false }]);
+    expect(db.prepare('SELECT status FROM gmail_connections').pluck().get()).toBe('ok');
+    expect(logs.join()).toContain('parser_failed');
+    expect(logs.join()).not.toContain('UNIQUE');
   });
   it('asks for Gmail to be reconnected once access has run out', async () => {
     failGmail(new GoogleError('invalid_grant'));

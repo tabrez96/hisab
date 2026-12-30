@@ -69,7 +69,8 @@ function plainResults(value: string): string | null {
  * the sender wrote, so only the first one is read.
  */
 export function isSenderVerified(headers: { name: string; value: string }[], from: string): boolean {
-  const domain = from.split('@')[1]!;
+  const domain = from.split('@')[1];
+  if (!domain) return false;
   const header = headers.find((h) => h.name.toLowerCase() === 'authentication-results')?.value;
   const result = header && plainResults(header)?.toLowerCase().replace(/\s+/g, ' ');
   if (!result?.startsWith('mx.google.com;')) return false;

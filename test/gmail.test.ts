@@ -34,6 +34,12 @@ describe('sender checks', () => {
   ])('is not fooled by a pass written inside %s', (_where, results) => {
     expect(isSenderVerified(auth(`mx.google.com; ${results}`), from)).toBe(false);
   });
+  it.each(['"alerts@hdfcbank.bank.in" <foo>', 'foo', ''])('reads mail whose sender has no domain, as unverified: %s', (value) => {
+    for (const result of ['dkim=pass header.i=@evil.com', 'dmarc=pass header.from=evil.com']) {
+      const headers = [{ name: 'From', value }, ...auth(`mx.google.com; ${result}`)];
+      expect(toEmail({ internalDate: '1', payload: { headers } }).senderVerified).toBe(false);
+    }
+  });
   it('uses the address, not the display name', () => {
     const message = { internalDate: '1', payload: { mimeType: 'text/html', headers: [{ name: 'From', value: '"alerts@hdfcbank.bank.in" <a@evil.com>' }], body: { data: Buffer.from('<p>Hi&nbsp;<b>th</b>ere</p>').toString('base64url') } } };
     expect(toEmail(message)).toMatchObject({ from: 'a@evil.com', text: 'Hi there' });

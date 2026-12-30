@@ -1,6 +1,6 @@
 import type { Config } from './config.ts';
 import type { Store } from './db.ts';
-import type { FetchedEmail, ParseResult } from './banks/types.ts';
+import type { Bank, FetchedEmail, ParseResult } from './banks/types.ts';
 import { BANKS, PARSER_VERSION, bankForSender } from './banks/index.ts';
 import { type MessageRef, apply, markProcessed } from './ledger.ts';
 import { GmailMailbox, type Mailbox } from './gmail.ts';
@@ -14,6 +14,16 @@ const PARALLEL = 5;
 export interface Progress {
   done: number;
   total: number;
+}
+
+/** One email that breaks its parser must not hold up the rest, now and at every later sync. */
+function parseSafely(bank: Bank, email: FetchedEmail): ParseResult {
+  try {
+    return bank.parse(email);
+  } catch (error) {
+    log('parser_failed', { bank: bank.id, ...errorFields(error) });
+    return { type: 'unread' };
+  }
 }
 
 export class Syncer {
@@ -127,7 +137,7 @@ export class Syncer {
           markProcessed(db, ref, 'unverified_sender');
           continue;
         }
-        const result = bank.parse(item.email);
+        const result = parseSafely(bank, item.email);
         if (!apply(db, ref, result)) waiting.push({ ref, result });
       }
       waiting = waiting.filter((w) => !apply(db, w.ref, w.result));
