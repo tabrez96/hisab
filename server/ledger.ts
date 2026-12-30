@@ -91,12 +91,16 @@ function recordTransaction(db: Db, ref: MessageRef, tx: ParsedTransaction): numb
     const copy = db.prepare('SELECT id FROM transactions WHERE fingerprint = ? AND abs(received_at - ?) < ?').pluck().get(tx.fingerprint, ref.receivedAt, 1440 * MINUTES) as number | undefined;
     if (copy) return copy;
   }
+  const m = identifyMerchant(tx.merchant, tx.kind);
   // The same payment reported by the bank's other sender. A second payment of the
   // same amount brings its own pair, so each transaction takes one email per sender.
+  // Different refunds, or different named payees, are never the same payment.
   const twin = db
     .prepare(
       `SELECT id, merchant_generic FROM transactions t
        WHERE ${SAME_ACCOUNT} AND amount_minor = @amount AND currency = @currency AND kind = @kind AND abs(received_at - @at) <= @window
+         AND (fingerprint IS NULL OR @fingerprint IS NULL OR fingerprint = @fingerprint)
+         AND (merchant_generic = 1 OR @generic = 1 OR merchant_key = @key)
          AND NOT EXISTS (SELECT 1 FROM processed p WHERE p.tx_id = t.id AND p.source = @source AND p.mailbox = @mailbox)
          AND EXISTS (SELECT 1 FROM processed p WHERE p.tx_id = t.id)
        ORDER BY abs(received_at - @at) LIMIT 1`,
@@ -104,14 +108,15 @@ function recordTransaction(db: Db, ref: MessageRef, tx: ParsedTransaction): numb
     .get({
       bank: ref.bank, accountKind: tx.accountKind, digits: tx.digits, amount: tx.amountMinor, currency: tx.currency, kind: tx.kind,
       at: ref.receivedAt, window: PAIR_WINDOW, source: ref.source, mailbox: ref.mailbox,
+      fingerprint: tx.fingerprint ?? null, generic: tx.merchantGeneric ? 1 : 0, key: m.key,
     }) as { id: number; merchant_generic: number } | undefined;
   if (twin) {
     learnDigits(db, twin.id, ref.bank, tx.accountKind, tx.digits);
+    if (tx.fingerprint) db.prepare('UPDATE transactions SET fingerprint = ? WHERE id = ?').run(tx.fingerprint, twin.id);
     if (twin.merchant_generic && !tx.merchantGeneric) setMerchant(db, twin.id, tx.merchant, tx.kind);
     return twin.id;
   }
 
-  const m = identifyMerchant(tx.merchant, tx.kind);
   return Number(
     db.prepare(
       `INSERT INTO transactions (account_id, digits, occurred_on, received_at, merchant, merchant_key, merchant_generic, amount_minor, currency, kind, category_id, fingerprint)
@@ -131,10 +136,14 @@ export function apply(db: Db, ref: MessageRef, result: ParseResult): boolean {
     if (result.type === 'transaction') {
       markProcessed(db, ref, 'recorded', recordTransaction(db, ref, result.tx));
     } else if (result.type === 'payee') {
+      // A second mailbox's copy belongs to the transfer the first copy named, so that is looked for first.
       const id = db.prepare(
-        `SELECT id FROM transactions t WHERE ${SAME_ACCOUNT} AND kind = 'transfer' AND merchant_generic = 1 AND merchant = 'DirectRemit'
-         AND abs(received_at - @at) <= @window ORDER BY abs(received_at - @at) LIMIT 1`,
-      ).pluck().get({ bank: ref.bank, accountKind: result.accountKind, digits: result.digits, at: ref.receivedAt, window: PAIR_WINDOW }) as number | undefined;
+        `SELECT id FROM transactions t WHERE ${SAME_ACCOUNT} AND kind = 'transfer' AND abs(received_at - @at) <= @window
+         AND (merchant_generic = 1 AND merchant = 'DirectRemit'
+           OR merchant_key = @key AND EXISTS (SELECT 1 FROM processed p WHERE p.tx_id = t.id AND p.source = @source AND p.mailbox <> @mailbox))
+         AND NOT EXISTS (SELECT 1 FROM processed p WHERE p.tx_id = t.id AND p.source = @source AND p.mailbox = @mailbox)
+         ORDER BY merchant_generic, abs(received_at - @at) LIMIT 1`,
+      ).pluck().get({ key: identifyMerchant(result.payee, 'transfer').key, source: ref.source, mailbox: ref.mailbox, bank: ref.bank, accountKind: result.accountKind, digits: result.digits, at: ref.receivedAt, window: PAIR_WINDOW }) as number | undefined;
       if (!id) return false;
       learnDigits(db, id, ref.bank, result.accountKind, result.digits);
       setMerchant(db, id, result.payee, 'transfer');

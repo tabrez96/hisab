@@ -114,3 +114,45 @@ describe('repeats', () => {
     expect([3, -3, 120, -120].map(warnings)).toEqual([1, 1, 0, 0]);
   });
 });
+
+describe('two payments that look alike', () => {
+  const card = { accountKind: 'credit_card' as const, kind: 'refund' as const };
+  const other = { mailbox: 'b@example.com' };
+  const apply = (digits: string, tx: Partial<ParsedTransaction>, ref = {}, minutes = 1) => {
+    clock += minutes * 60_000;
+    ledger.apply(db, { ...email('alert'), ...ref }, {
+      type: 'transaction',
+      tx: { accountKind: 'savings', digits, date: '2026-12-01', merchant: 'Booknook', amountMinor: 5000, currency: 'AED', kind: 'purchase', ...tx },
+    });
+  };
+  const merchants = () => ledger.listTransactions(db, { currency: 'AED' }).transactions.reverse().map((t) => t.merchant);
+
+  it('keeps refunds apart when the limit left on the card differs', () => {
+    apply('7007', { ...card, fingerprint: 'limit-1' });
+    apply('7007', { ...card, fingerprint: 'limit-2' }, other);
+    expect(merchants()).toHaveLength(2);
+  });
+  it('knows a resent refund by a limit only the second copy showed', () => {
+    apply('7007', card);
+    apply('7007', { ...card, fingerprint: 'limit-1' }, other);
+    apply('7007', { ...card, fingerprint: 'limit-1' }, other, 20);
+    expect(merchants()).toHaveLength(1);
+  });
+  it('keeps equal transfers to different payees apart, and still joins one that names nobody', () => {
+    apply('1101', { kind: 'transfer', merchant: 'Cheque' });
+    apply('1101', { kind: 'transfer', merchant: 'Lina Aziz' }, { source: 'onlinebanking' });
+    apply('1101', { kind: 'transfer', merchant: 'Telegraphic Transfer', merchantGeneric: true });
+    expect(merchants()).toEqual(['Cheque', 'Lina Aziz']);
+  });
+  it('names each transfer once when two mailboxes get the same payee emails', () => {
+    for (const amountMinor of [5000, 7000]) apply('1101', { kind: 'transfer', merchant: 'DirectRemit', merchantGeneric: true, amountMinor });
+    const payee = (name: string, ref = {}) => ledger.apply(db, { ...email('onlinebanking'), ...ref }, { type: 'payee', accountKind: 'savings', digits: '1101', payee: name });
+    for (const name of ['MEERA NAIR', 'OMAR HADDAD']) expect([payee(name), payee(name, other)]).toEqual([true, true]);
+    expect(merchants().sort()).toEqual(['Meera Nair', 'Omar Haddad']);
+  });
+  it('names two transfers to the same person', () => {
+    for (const amountMinor of [5000, 7000]) apply('1101', { kind: 'transfer', merchant: 'DirectRemit', merchantGeneric: true, amountMinor });
+    for (const ref of [{}, other, {}, other]) ledger.apply(db, { ...email('onlinebanking'), ...ref }, { type: 'payee', accountKind: 'savings', digits: '1101', payee: 'MEERA NAIR' });
+    expect(merchants()).toEqual(['Meera Nair', 'Meera Nair']);
+  });
+});
