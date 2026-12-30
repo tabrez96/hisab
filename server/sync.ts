@@ -86,8 +86,13 @@ export class Syncer {
 
   private async syncAll(userId: string): Promise<void> {
     const db = this.store.user(userId);
-    const connections = db.prepare(`SELECT email FROM gmail_connections WHERE status <> 'reconnect'`).pluck().all() as string[];
-    for (const email of connections) {
+    const connections = db.prepare(`SELECT email FROM gmail_connections WHERE status <> 'reconnect'`).pluck();
+    const done = new Set<string>();
+    // Asked again after each one, since a Gmail can be connected or removed meanwhile.
+    for (;;) {
+      const email = (connections.all() as string[]).find((e) => !done.has(e));
+      if (!email) return;
+      done.add(email);
       let status = 'ok';
       try {
         await this.syncMailbox(userId, email);

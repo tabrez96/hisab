@@ -62,6 +62,18 @@ describe('recording', () => {
 });
 
 describe('shutting down', () => {
+  it('takes in a Gmail connected while another is syncing', async () => {
+    const { user, db } = newUser();
+    const extra = new Syncer(config, store, async () => ({
+      list: async () => {
+        newUser('sub-1', 'second@example.com');
+        return [];
+      },
+      get: async () => null,
+    }));
+    await extra.sync(user.id);
+    expect(db.prepare('SELECT count(*) FROM gmail_connections WHERE last_synced_at > 0').pluck().get()).toBe(2);
+  });
   it('starts nothing more once closed, even in the middle of a round', async () => {
     newUser('sub-1', 'a@example.com');
     newUser('sub-2', 'b@example.com');
