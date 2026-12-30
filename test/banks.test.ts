@@ -37,6 +37,15 @@ describe('Indian credit cards', () => {
   it('reports spending in new wording instead of guessing', () => {
     expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: '', html: 'You spent Rs. 100 using HDFC Bank Credit Card 4321', receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
   });
+  it('is not put off by safety advice printed under an alert', () => {
+    const advice = 'Never share your OTP with anyone. We never ask for a one-time password. If a payment is not yours, it may be declined.';
+    for (const from of ['alerts@hdfcbank.bank.in', 'credit_cards@icici.bank.in', 'onlinesbicard@sbicard.com']) {
+      expect(parse({ from, subject: '', html: `You spent Rs. 100 using Credit Card 4321. ${advice}`, receivedAt: new Date(), senderVerified: true }).type).toBe('unread');
+    }
+  });
+  it.each(['OTP for your purchase of Rs. 10 on Credit Card 4321 is 123456.', 'Use 123456 as OTP for a purchase of Rs. 10 on Credit Card 4321.', 'Your purchase of Rs. 10 on Credit Card 4321 was declined.'])('skips "%s"', (html) => {
+    expect(parse({ from: 'alerts@hdfcbank.bank.in', subject: '', html, receivedAt: new Date(), senderVerified: true }).type).toBe('skip');
+  });
 });
 
 describe('Emirates NBD', () => {
@@ -78,6 +87,15 @@ describe('Emirates NBD', () => {
   });
   it('leaves out accounts other than savings', () => {
     expect(alert('The cheque number 000123 for AED 5350.00 has been cleared from account 101-XXX47XXX-02 on 01-10-2026 02:50:55 PM.').type).toBe('skip');
+  });
+  it('reports what it only partly understands', () => {
+    expect(alert('The cheque number 000123 for AED 50.00 has been cleared from account 021-XXX47XXX-01 on 31-02-2026 02:50:55 PM.').type).toBe('unread');
+    expect(alert('The cheque number 000123 for AED 50.00 has been cleared from your account 021XXX47XXX01.').type).toBe('unread');
+    expect(parse(sample.enbdOnline('2026-05-01T10:00', 'Payment', 'AED 100.00 has been debited from your Savings account 1101. Amount: AED 100.00')).type).toBe('unread');
+  });
+  it('reads the account type in any capitals', () => {
+    const s = sample.enbdTransfer('2026-11-12T09:43', '164.00', 'Lina Aziz');
+    expect(tx({ ...s, html: s.html.replace('Savings', 'SAVINGS') })).toMatchObject({ kind: 'transfer' });
   });
   it('dates an email by the clock in Dubai', () => {
     expect(tx({ ...sample.enbdTransfer('2026-11-12T09:43', '1.00', 'A'), receivedAt: new Date('2026-10-31T21:00:00Z') }).date).toBe('2026-11-01');

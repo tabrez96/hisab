@@ -27,7 +27,7 @@ export interface ParsedTransaction {
   amountMinor: number;
   currency: string;
   kind: TxKind;
-  /** Set when the email carries something unique to one event, so a resent copy is dropped. */
+  /** The same on every copy of one alert. A repeat within a day is a resent copy; later ones are new events. */
   fingerprint?: string;
 }
 

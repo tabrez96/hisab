@@ -13,8 +13,13 @@ const MASK = String.raw`(\d{3}[-X*]+\d+[-X*]+\d+)`;
 const OTHER_ACCOUNT_TYPES = new Set(['101', '076']); // Current, investment cash.
 
 const ending = (mask: string): string => mask.match(/\d+$/)![0];
+const isSavings = (type: string): boolean => type.toLowerCase() === 'savings';
 const isOtherAccount = (mask: string): boolean => OTHER_ACCOUNT_TYPES.has(mask.slice(0, 3));
-/** The middle digits belong to the customer number, so a match means both accounts are theirs. */
+/**
+ * The middle digits come from the customer number, so a match means both accounts
+ * are almost certainly theirs. Only two digits show, so about one stranger in a
+ * hundred matches too; the app lets the user count such a transfer after all.
+ */
 const sameCustomer = (a: string, b: string): boolean => a.match(/[-X*](\d+)[-X*]/)?.[1] === b.match(/[-X*](\d+)[-X*]/)?.[1];
 
 function build(
@@ -27,7 +32,7 @@ function build(
   extra: { merchantGeneric?: boolean; date?: string | null; fingerprint?: string; card?: boolean } = {},
 ): ParseResult {
   const value = money(cur, amount);
-  if (!(value.amountMinor > 0)) return { type: 'unread' };
+  if (!(value.amountMinor > 0) || extra.date === null) return { type: 'unread' };
   return {
     type: 'transaction',
     tx: {
@@ -50,7 +55,7 @@ function parseAlert(email: Email): ParseResult {
 
   if ((m = text.match(new RegExp(`Amount of ${MONEY} from (.+?) has been credited to your card ending (\\d{4})\\.?(?: Available Limit is [A-Z]{3} ([\\d,.]+))?`)))) {
     // The bank sometimes sends the same refund twice. The limit left on the card ties the copies together.
-    const fingerprint = m[5] ? ['refund', m[4], m[2], m[3], m[5].replace(/\D/g, '')].join('|') : undefined;
+    const fingerprint = m[5] ? ['refund', m[4], m[1], m[2], m[3], m[5].replace(/\D/g, '')].join('|') : undefined;
     return build(email, 'refund', m[1]!, m[2]!, m[4]!, m[3]!, { card: true, fingerprint });
   }
   if ((m = text.match(new RegExp(`${MONEY} has been deducted from your account ${MASK} (towards payment of your Credit Card ending \\d{4}|for issuance of (.+?))\\.(?: |$)`)))) {
@@ -92,26 +97,26 @@ function parseOnlineBanking(email: Email): ParseResult {
   let m: RegExpMatchArray | null;
 
   if ((m = text.match(new RegExp(`Payment from: ?(\\w+) account ending with (\\d+) Credit card: ?\\S+ Amount: ?${MONEY}`)))) {
-    if (m[1] !== 'Savings') return { type: 'skip' };
+    if (!isSavings(m[1]!)) return { type: 'skip' };
     return build(email, 'card_payment', m[3]!, m[4]!, m[2]!, 'Credit card payment');
   }
   if ((m = text.match(new RegExp(`Transfer details: ?From account: ?(\\w+) account ending with (\\d+) To account: .+? Amount: ?${MONEY}`)))) {
-    if (m[1] !== 'Savings') return { type: 'skip' };
+    if (!isSavings(m[1]!)) return { type: 'skip' };
     return build(email, 'own_transfer', m[3]!, m[4]!, m[2]!, 'Transfer to own account');
   }
   if ((m = text.match(/status of your DirectRemit .+? From account: ?(\w+) account ending with (\d+) Beneficiary name: ?(.+?) Beneficiary account/i))) {
     // The amount here is what arrives in rupees. What left the account is in the alert@ email.
-    return m[1] === 'Savings' ? { type: 'payee', accountKind: 'savings', digits: m[2]!, payee: m[3]! } : { type: 'skip' };
+    return isSavings(m[1]!) ? { type: 'payee', accountKind: 'savings', digits: m[2]!, payee: m[3]! } : { type: 'skip' };
   }
   if ((m = text.match(new RegExp(`From account: ?(\\w+) account ending with (\\d+) Beneficiary name: ?(.+?) Beneficiary account.*? Amount: ?${MONEY}`, 'i')))) {
-    if (m[1] !== 'Savings') return { type: 'skip' };
+    if (!isSavings(m[1]!)) return { type: 'skip' };
     return build(email, 'transfer', m[4]!, m[5]!, m[2]!, m[3]!);
   }
   if ((m = text.match(new RegExp(`Transaction Date: ?(\\d\\d)/(\\w{3})/(\\d{4}).*? From Account: ?${MASK} Debit Amount: ?${MONEY}.*? Beneficiary Name: ?(.+?) Beneficiary Account`)))) {
     if (isOtherAccount(m[4]!)) return { type: 'skip' };
     return build(email, 'transfer', m[5]!, m[6]!, ending(m[4]!), m[7]!, { date: isoDate(m[1]!, m[2]!, m[3]!) });
   }
-  return /\bAmount:/i.test(text) && status ? { type: 'unread' } : { type: 'skip' };
+  return /\bAmount:/i.test(text) ? { type: 'unread' } : skipOrUnread(text, /\baccount\b/i);
 }
 
 function parseAtm(email: Email): ParseResult {

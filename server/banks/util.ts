@@ -41,11 +41,18 @@ export function dateIn(timeZone: string, at: Date): string {
 }
 
 const LOOKS_LIKE_SPENDING =
-  /\b(spent|purchase|debited|deducted|withdrawn|withdrawal|refund(ed)?|revers(al|ed)|used for a transaction|made a transaction)\b/i;
+  /\b(spent|purchase|debited|deducted|withdrawn|withdrawal|refund(ed)?|revers(al|ed)|used for a transaction|made a transaction|cheque\b.*\bcleared)\b/i;
 const HAS_MONEY = new RegExp(MONEY);
+
+/* A code being given, or a payment that failed. Not the "never share your OTP" printed under real alerts. */
+const OTP = '(?:OTP|one[- ]time password)';
+const NOT_A_PAYMENT = new RegExp(
+  String.raw`\b(?:\d{4,8} (?:is|as) (?:your |the )?${OTP}|${OTP}\b(?:[^.]|Rs\.|\.\d){0,80}? is:? ?\d{4,8}|(?:is|was|been) (?:declined|unsuccessful)|is due on|e-?statement)\b`,
+  'i',
+);
 
 /** For anything no pattern matched. */
 export function skipOrUnread(text: string, about: RegExp): ParseResult {
-  if (/\b(OTP|one[- ]time password|declined|unsuccessful|is due on|e-?statement)\b/i.test(text)) return { type: 'skip' };
+  if (NOT_A_PAYMENT.test(text)) return { type: 'skip' };
   return LOOKS_LIKE_SPENDING.test(text) && HAS_MONEY.test(text) && about.test(text) ? { type: 'unread' } : { type: 'skip' };
 }
