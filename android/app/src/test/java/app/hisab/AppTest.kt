@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performTextReplacement
 import java.io.File
 import java.net.URL
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -88,6 +89,18 @@ class AppTest {
         activity.setContent { CurrencySwitch(listOf("AED", "INR", "EUR", "USD"), "AED") { chosen = it } }
         tap("AED"); shot("currencies"); tap("USD")
         compose.runOnIdle { assertEquals("USD", chosen) }
+    }
+
+    @Test fun `ignores a malformed link while signing in`() {
+        val app = RuntimeEnvironment.getApplication() as TestApp
+        val session = Session(app, app.vault)
+        session.pending = PendingAuth("login")
+        for (link in listOf("hisab:garbage", "hisab://elsewhere?problem=Fake&for=${session.pending!!.challenge}")) {
+            Robolectric.buildActivity(MainActivity::class.java, Intent(Intent.ACTION_VIEW, Uri.parse(link))).setup()
+            compose.waitForIdle()
+            compose.onNodeWithText("Fake").assertDoesNotExist()
+        }
+        assertNotNull(session.pending)
     }
 
     @Test fun `ignores a sign-in link it did not ask for`() {

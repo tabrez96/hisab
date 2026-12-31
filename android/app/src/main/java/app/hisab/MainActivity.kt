@@ -42,7 +42,8 @@ class MainActivity : ComponentActivity() {
 
     private fun receive(intent: Intent) {
         val link = intent.data
-        if (link?.scheme == "hisab") model.finishAuth(link)
+        // Other apps can send anything here, whatever the manifest says.
+        if (link?.scheme == "hisab" && link.host == "auth") model.finishAuth(link)
     }
 
     private fun browse(uri: Uri) {
