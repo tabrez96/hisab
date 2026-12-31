@@ -7,10 +7,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -18,6 +21,9 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import java.io.File
 import java.net.URL
@@ -51,6 +57,7 @@ class AppTest {
     private fun waitFor(what: SemanticsMatcher) = compose.waitUntil(what.description, 15_000) { compose.onAllNodes(what, true).fetchSemanticsNodes().isNotEmpty() }
     private fun waitFor(text: String) = waitFor(hasText(text, substring = true))
     private fun tap(text: String) { waitFor(hasText(text)); compose.onAllNodesWithText(text).onLast().performClick() }
+    private fun scrollTo(text: String) = compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
 
     private fun shot(name: String) {
         val dir = System.getenv("HISAB_SHOTS").orEmpty().ifEmpty { return }
@@ -59,7 +66,7 @@ class AppTest {
         File(dir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun `from first opening to the overview`() {
+    @Test fun `from first opening to deleting the account`() {
         assumeTrue("HISAB_DEMO is not set", server.isNotEmpty())
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
 
@@ -81,6 +88,38 @@ class AppTest {
 
         // The two currencies are separate.
         tap("INR"); waitFor("AED spending is separate"); shot("overview-inr")
+
+        // From a category to its transactions, and a correction that covers the merchant.
+        scrollTo("Dining"); tap("Dining"); waitFor("Swiggy"); shot("transactions")
+        compose.onAllNodesWithText("Swiggy").onFirst().performClick()
+        waitFor("Count in totals")
+        tap("Entertainment"); waitFor("Swiggy is now Entertainment, here and from now on."); compose.waitUntil(15_000) { compose.onAllNodesWithText("Swiggy").fetchSemanticsNodes().isEmpty() }
+
+        // Search, then leaving one out of the totals.
+        tap("Overview"); tap("Transactions")
+        waitFor(hasSetTextAction()); compose.onNode(hasSetTextAction()).performTextReplacement("booknook-nothing")
+        waitFor("No INR transactions match")
+        compose.onNode(hasSetTextAction()).performTextReplacement("medplus"); waitFor("Possible duplicate")
+        compose.onAllNodesWithText("MedPlus").onFirst().performClick(); waitFor("sent the same alert twice")
+        compose.onNodeWithText("Count in totals").performClick(); waitFor("Not in totals")
+        activity.get().onBackPressedDispatcher.onBackPressed()
+
+        // Limits and categories.
+        tap("Categories"); tap("Fuel"); waitFor("AED limit a month"); shot("edit-category")
+        compose.onNode(hasSetTextAction() and hasText("AED limit a month")).performTextInput("1,250.50")
+        compose.onNode(hasSetTextAction() and hasText("Name")).performTextReplacement("Petrol"); tap("Save"); waitFor("Petrol saved"); waitFor(hasText("Petrol"))
+        waitFor("AED\u00a01,250.50 a month"); shot("categories")
+        scrollTo("Add"); compose.onNode(hasSetTextAction() and hasText("New category")).performTextInput("Pets"); tap("Add"); waitFor("Pets added")
+        scrollTo("Entertainment"); tap("Entertainment"); tap("Remove category"); waitFor("Its transactions move to Other"); tap("Remove"); waitFor("Entertainment removed"); shot("after-remove")
+
+        // Settings.
+        tap("Settings"); waitFor("The wording is new to Hisab"); shot("settings")
+        compose.onNode(isToggleable()).performScrollTo().performClick()
+        compose.waitUntil(15_000) { runCatching { compose.onNode(isToggleable()).assertIsOn() }.isSuccess }
+        compose.onNodeWithContentDescription("Dismiss", substring = true).performClick()
+        compose.onNodeWithText("Delete account").performScrollTo().performClick(); waitFor("It cannot be undone")
+        tap("Delete everything"); waitFor("Your account and all its data are deleted"); waitFor("Sign in with Google")
+        assertEquals(null, RuntimeEnvironment.getApplication().getSharedPreferences("session", 0).getString("token", null))
     }
 
     @Test fun `offers many currencies as a menu`() {

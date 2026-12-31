@@ -2,6 +2,8 @@ package app.hisab
 
 import android.net.Uri
 import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -9,12 +11,15 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -54,6 +59,8 @@ class AppModelTest {
         start()
     }
     private val session = Session(RuntimeEnvironment.getApplication(), Plain).apply { server = "http://127.0.0.1:${this@AppModelTest.server.address.port}" }
+
+    @get:Rule val compose = createEmptyComposeRule()
 
     @After fun stop() {
         held?.second?.countDown()
@@ -335,6 +342,21 @@ class AppModelTest {
         until("finished") { !model.busy }
         settle()
         assertEquals("Sign in again", model.message)
+    }
+
+    @Config(qualifiers = "w411dp-h891dp") // Tall enough to show the end of the list.
+    @Test fun `the list goes on loading after a failure`() {
+        fun row(id: Int) = """{"total":2,"transactions":[{"id":$id,"date":"2026-01-02","merchant":"M$id","amount":1,"currency":"AED","kind":"purchase","account":"Card","category":"Other","categoryId":1,"counted":true,"possibleDuplicate":false}]}"""
+        answers["/api/transactions"] = 200 to row(1)
+        val model = loaded()
+        answers["/api/transactions"] = 500 to """{"error":"No rows"}"""
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        activity.setContent { TransactionsScreen(model, model.state!!) }
+        compose.waitUntil(10_000) { compose.waitForIdle(); model.problem == "No rows" }
+        answers["/api/transactions"] = 200 to row(1)
+        asked.clear()
+        model.reload()
+        compose.waitUntil(10_000) { compose.waitForIdle(); asked.any { "offset=1" in it } }
     }
 
     @Test fun `saves a limit even if it equals the one last loaded`() {

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -60,7 +61,7 @@ class AppModel(private val session: Session) : ViewModel() {
         private set
     var filter by mutableStateOf(Filter())
         private set
-    var page by mutableStateOf<TransactionPage?>(null)
+    var page by mutableStateOf<TransactionPage?>(null, referentialEqualityPolicy()) // Even the same rows again are news to the list.
         private set
     var screen by mutableStateOf(Screen.Overview)
     var refreshing by mutableStateOf(false)

@@ -104,9 +104,11 @@ fun HisabUi(model: AppModel, browse: (Uri) -> Unit) {
             PullToRefreshBox(model.refreshing, model::refresh, Modifier.weight(1f)) {
                 when {
                     state == null -> Centered { model.problem?.let { Text(it); Button(model::reload) { Text("Try again") } } ?: CircularProgressIndicator() }
-                    model.screen != Screen.Overview -> Centered { Text("This screen comes with the next change.") }
+                    model.screen == Screen.Settings -> SettingsScreen(model, state, browse)
+                    model.screen == Screen.Categories -> CategoriesScreen(model, state)
                     state.gmail.isEmpty() && state.months.isEmpty() -> ConnectGmail { browse(model.startGmail()) }
-                    else -> OverviewScreen(model, state)
+                    model.screen == Screen.Overview -> OverviewScreen(model, state)
+                    else -> TransactionsScreen(model, state)
                 }
             }
         }
