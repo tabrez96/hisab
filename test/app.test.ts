@@ -96,6 +96,18 @@ describe('privacy', () => {
     await app.inject({ method: 'POST', url: '/api/logout', headers });
     expect((await app.inject({ url: '/api/state', headers })).statusCode).toBe(401);
   });
+  it('saves a category\'s name and limits, as often as it is asked', async () => {
+    const headers = await signIn();
+    const state = async () => (await app.inject({ url: '/api/state', headers })).json();
+    const { id } = (await state()).categories.find((c: { name: string }) => c.name === 'Fuel');
+    for (const name of ['Petrol', 'Petrol', 'Fuel']) {
+      expect((await app.inject({ method: 'PUT', url: `/api/categories/${id}`, headers, payload: { name } })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'PUT', url: `/api/categories/${id}/limit`, headers, payload: { currency: 'AED', amount: 50 } })).statusCode).toBe(200);
+      const after = await state();
+      expect(after.categories.find((c: { id: number }) => c.id === id).name).toBe(name);
+      expect(after.limits).toEqual([{ categoryId: id, category: name, currency: 'AED', amount: 50 }]);
+    }
+  });
   it('sends a browser only to its own consent page', async () => {
     expect((await app.inject('/auth/login?next=https%3A%2F%2Fevil.example')).headers.location).toBe('/');
   });
@@ -134,7 +146,10 @@ describe('signing in through Google', () => {
       expect((await real.inject({ method: 'POST', url: '/api/gmail', headers, payload: { ...payload, verifier: 'c'.repeat(50) } })).statusCode).toBe(400);
       expect((await real.inject({ method: 'POST', url: '/api/gmail', headers, payload })).json()).toEqual({ email: 'alerts@example.com' });
       expect((await real.inject({ url: '/api/state', headers })).json().gmail).toMatchObject([{ email: 'alerts@example.com' }]);
-      expect((await trip('gmail', 'error=access_denied')).link.get('problem')).toContain('not given permission');
+      expect(gmail.link.get('for')).toBe(hash(VERIFIER));
+      const refused = (await trip('gmail', 'error=access_denied')).link;
+      expect(refused.get('problem')).toContain('not given permission');
+      expect(refused.get('for')).toBe(hash(VERIFIER));
       email = 'stranger@example.com';
       expect((await login()).json().error).toContain('invite only');
 
