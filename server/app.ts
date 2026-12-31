@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import type { Config } from './config.ts';
 import { deriveKey, newToken, sameString, seal, sha256, unseal } from './crypto.ts';
@@ -10,6 +11,8 @@ import { GMAIL_SCOPE, type PendingAuth, exchangeCode, readIdToken, revoke, start
 import { GmailMailbox } from './gmail.ts';
 import * as ledger from './ledger.ts';
 import { errorFields, log } from './log.ts';
+import { createMcpServer } from './mcp.ts';
+import { registerMcpOAuth } from './mcp-oauth.ts';
 import { escapeHtml, page } from './page.ts';
 import type { Syncer } from './sync.ts';
 
@@ -90,6 +93,7 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
     return token;
   };
   const bearer = (req: FastifyRequest): string | null => req.headers.authorization?.match(/^Bearer ([\w-]+)$/i)?.[1] ?? null;
+  const isSameOrigin = (req: FastifyRequest): boolean => req.headers.origin === new URL(config.publicUrl).origin;
   /** Only our own consent page may be returned to after signing in. */
   const safeNext = (raw: unknown): string | undefined => (typeof raw === 'string' && raw.startsWith('/oauth/authorize?') ? raw : undefined);
   const signInBrowser = (reply: FastifyReply, user: User): void => {
@@ -253,6 +257,7 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
       return {
         email: me(req).email,
         demo: config.demo,
+        mcpUrl: `${config.publicUrl}/mcp`,
         gmail: d.prepare('SELECT email, status, last_synced_at AS lastSyncedAt FROM gmail_connections ORDER BY created_at').all(),
         syncing: syncer.status(me(req).id),
         months: ledger.months(d),
@@ -261,6 +266,7 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
         limits: ledger.listLimits(d),
         countCardPayments: ledger.countsCardPayments(d),
         unread: ledger.unreadEmails(d),
+        chatbots: control.prepare('SELECT g.id, c.name, g.created_at AS createdAt FROM mcp_grants g JOIN mcp_clients c ON c.id = g.client_id WHERE g.user_id = ? AND g.refresh_expires_at > ? ORDER BY g.created_at').all(me(req).id, Date.now()),
       };
     });
     api.get('/month', async (req) => {
@@ -321,6 +327,10 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
       track(me(req).id, ended);
       return { revoked: await ended };
     });
+    api.delete('/chatbots/:id', async (req) => {
+      control.prepare('DELETE FROM mcp_grants WHERE id = ? AND user_id = ?').run((req.params as { id: string }).id, me(req).id);
+      return {};
+    });
     api.post('/logout', async (req) => {
       control.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sessionHash('app', bearer(req)!));
       return {};
@@ -337,6 +347,34 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
       return { revoked };
     });
   }, { prefix: '/api' });
+
+  // ---------- Chatbots ----------
+
+  const mcpUser = registerMcpOAuth(app, { publicUrl: config.publicUrl, control, currentUser: (req) => userOf('browser', req.cookies[SESSION]), isSameOrigin });
+  app.post('/mcp', async (req, reply) => {
+    const userId = mcpUser(req);
+    if (!userId) {
+      return reply.code(401).header('www-authenticate', `Bearer resource_metadata="${config.publicUrl}/.well-known/oauth-protected-resource/mcp"`).send({ error: 'invalid_token' });
+    }
+    const db = store.userReadOnly(userId);
+    const server = createMcpServer(db);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    reply.hijack();
+    reply.raw.on('close', () => {
+      log('mcp_request', { status: reply.raw.statusCode });
+      void server.close();
+      db.close();
+    });
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req.raw, reply.raw, req.body);
+    } catch (error) {
+      log('mcp_failed', errorFields(error));
+      if (!reply.raw.headersSent) reply.raw.writeHead(500);
+      reply.raw.end();
+    }
+  });
+  app.get('/mcp', async (_req, reply) => reply.code(405).header('allow', 'POST').send());
 
   app.get('/healthz', { config: { rateLimit: false } }, async () => ({ ok: true }));
   return app;

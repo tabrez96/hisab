@@ -15,6 +15,11 @@ describe('config', () => {
     expect(() => loadConfig({ ...env, SYNC_MINUTES: '1441' })).toThrow('SYNC_MINUTES');
     expect(() => loadConfig({ ...env, PORT: '65536' })).toThrow('PORT');
   });
+  it('names the key file setting, and not the path, when the file cannot be read', () => {
+    const read = () => loadConfig({ ...env, MASTER_KEY_FILE: '/no/such/secret-place' });
+    expect(read).toThrow('MASTER_KEY_FILE');
+    expect(read).not.toThrow('secret-place');
+  });
   it('refuses a missing or short key, and plain http in production', () => {
     expect(() => loadConfig({ ...env, MASTER_KEY: '' })).toThrow('MASTER_KEY');
     expect(() => loadConfig({ ...env, MASTER_KEY: 'c2hvcnQ=' })).toThrow('MASTER_KEY');
