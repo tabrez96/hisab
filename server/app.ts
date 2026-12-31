@@ -289,7 +289,7 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
       return {};
     });
     api.post('/categories', async (req) => ({ id: ledger.addCategory(db(req), z.object({ name: z.string() }).parse(req.body).name) }));
-    api.patch('/categories/:id', async (req) => {
+    api.put('/categories/:id', async (req) => {
       ledger.renameCategory(db(req), id(req), z.object({ name: z.string() }).parse(req.body).name);
       return {};
     });

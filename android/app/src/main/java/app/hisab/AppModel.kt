@@ -15,7 +15,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -78,6 +80,9 @@ class AppModel(private val session: Session) : ViewModel() {
     private var overviewJob: Job? = null
     private var pageJob: Job? = null
     private var watchJob: Job? = null
+    private var changing: Job? = null
+    private var stateAsks = 0
+    private var stateShown = 0
 
     val months: List<String> get() = (listOf(YearMonth.now().toString()) + state?.months.orEmpty()).distinct().sortedDescending()
 
@@ -89,8 +94,8 @@ class AppModel(private val session: Session) : ViewModel() {
         val uri = Uri.parse(if ("://" in typed) typed else "https://$typed").normalizeScheme()
         val url = uri.toString()
         val schemeOk = uri.scheme == "https" || (BuildConfig.DEBUG && uri.scheme == "http")
-        val more = listOf(uri.path, uri.query, uri.fragment, uri.userInfo)
-        if (!schemeOk || uri.host.isNullOrEmpty() || more.any { !it.isNullOrEmpty() }) {
+        val plain = uri.path.isNullOrEmpty() && uri.query == null && uri.fragment == null && uri.userInfo == null
+        if (!schemeOk || uri.host.isNullOrEmpty() || !plain) {
             message = "Enter the server's address, such as https://hisab.example.com"
             return null
         }
@@ -119,15 +124,21 @@ class AppModel(private val session: Session) : ViewModel() {
             return
         }
         val answer = body("code" to code, "verifier" to pending.verifier)
-        if (pending.purpose == "login") {
-            act {
-                val token = api.post("/auth/app/token", answer).getValue("token").jsonPrimitive.content
-                session.token = token
-                api = Api(server, token)
-                signedIn = true
+        val asked = api
+        viewModelScope.launch {
+            while (busy) changing?.join() // The answer works only once, so it waits its turn.
+            if (api !== asked) return@launch // Signed out, or signing in elsewhere, in the meantime.
+            if (pending.purpose == "login") {
+                act {
+                    val token = asked.post("/auth/app/token", answer).getValue("token").jsonPrimitive.content
+                    if (api !== asked) return@act // This server's sign-in must not go to another.
+                    session.token = token
+                    api = Api(server, token)
+                    signedIn = true
+                }
+            } else if (signedIn) {
+                act { message = "${asked.post("/api/gmail", answer).getValue("email").jsonPrimitive.content} connected" }
             }
-        } else if (signedIn) {
-            act { message = "${api.post("/api/gmail", answer).getValue("email").jsonPrimitive.content} connected" }
         }
     }
 
@@ -154,6 +165,7 @@ class AppModel(private val session: Session) : ViewModel() {
             block()
             problems.remove(part)
         } catch (e: ApiException) {
+            currentCoroutineContext().ensureActive() // A stopped load may still fail, and must change nothing.
             if (e.status == 401 && signedIn) {
                 forget()
                 message = e.message
@@ -164,7 +176,10 @@ class AppModel(private val session: Session) : ViewModel() {
     }
 
     private suspend fun loadState() {
+        val ask = ++stateAsks
         val fresh: ServerState = api.get("/api/state")
+        if (ask < stateShown) return // A later question was answered first.
+        stateShown = ask
         state = fresh
         if (currency !in fresh.currencies) currency = fresh.currencies.first()
         if (fresh.syncing != null) watchSync()
@@ -176,7 +191,7 @@ class AppModel(private val session: Session) : ViewModel() {
         watchJob = load(Part.State) {
             do {
                 delay(1500)
-                state = api.get("/api/state")
+                loadState()
             } while (state?.syncing != null)
             loadOverview()
             loadPage()
@@ -264,7 +279,7 @@ class AppModel(private val session: Session) : ViewModel() {
     private fun act(done: String? = null, change: suspend () -> Unit) {
         if (busy) return
         busy = true
-        viewModelScope.launch {
+        changing = viewModelScope.launch {
             try {
                 change()
                 if (done != null) message = done
@@ -293,11 +308,11 @@ class AppModel(private val session: Session) : ViewModel() {
 
     fun addCategory(name: String) = act("${name.trim()} added") { api.post("/api/categories", body("name" to name)) }
 
-    /** Saves the name and the limits that differ from what is stored. */
+    /** Sends all of it, because what this phone last loaded may be out of date. */
     fun saveCategory(category: Category, name: String, limits: Map<String, Double?>) = act("${name.trim()} saved") {
-        if (name.trim() != category.name) api.patch("/api/categories/${category.id}", body("name" to name))
+        api.put("/api/categories/${category.id}", body("name" to name))
         for ((currency, amount) in limits) {
-            if (amount != limitOf(category.id, currency)) api.put("/api/categories/${category.id}/limit", body("currency" to currency, "amount" to amount))
+            api.put("/api/categories/${category.id}/limit", body("currency" to currency, "amount" to amount))
         }
     }
 

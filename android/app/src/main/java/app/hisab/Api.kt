@@ -65,7 +65,6 @@ class Api(val server: String, private val token: String?) {
 
     suspend fun post(path: String, body: JsonObject? = null): JsonObject = change("POST", path, body)
     suspend fun put(path: String, body: JsonObject): JsonObject = change("PUT", path, body)
-    suspend fun patch(path: String, body: JsonObject): JsonObject = change("PATCH", path, body)
     suspend fun delete(path: String): JsonObject = change("DELETE", path, null)
 
     private suspend fun change(method: String, path: String, body: JsonObject?): JsonObject = send(method, path, body).let { read { json.parseToJsonElement(it).jsonObject } }

@@ -40,8 +40,10 @@ class AppModelTest {
         executor = threads
         createContext("/") { exchange ->
             asked += "${exchange.requestMethod} ${exchange.requestURI}"
+            // Decided on arrival, so that a held answer is an old one.
+            val answer = answers[exchange.requestURI.path] ?: (200 to "{}")
             held?.let { (path, latch) -> if (exchange.requestURI.path == path) latch.await(10, TimeUnit.SECONDS) }
-            val (status, body) = answers[exchange.requestURI.path] ?: (200 to "{}")
+            val (status, body) = answer
             runCatching {
                 exchange.sendResponseHeaders(status, 0)
                 exchange.responseBody.use { it.write(body.toByteArray()) }
@@ -80,7 +82,7 @@ class AppModelTest {
         settle()
         assertEquals(emptyList<String>(), asked)
 
-        for (bad in listOf("", "ftp://nowhere", "https://hisab.example/some/page", "https://hisab.example?x=1", "https://hisab.example#x", "https://me@hisab.example")) {
+        for (bad in listOf("", "ftp://nowhere", "https://hisab.example/some/page", "https://hisab.example?x=1", "https://hisab.example#x", "https://hisab.example?", "https://hisab.example#", "https://me@hisab.example")) {
             assertNull(bad, model.startSignIn(bad))
         }
         for (good in listOf("hisab.example", " Https://hisab.example/ ")) assertEquals("https://hisab.example/auth/app", model.startSignIn(good).toString().substringBefore('?'))
@@ -106,6 +108,86 @@ class AppModelTest {
         assertNull(model.state)
         assertNull(model.problem)
         assertNull(session.token)
+    }
+
+    @Test fun `never gives one server's sign-in to another`() {
+        answers["/auth/app/token"] = 200 to """{"token":"first-token"}"""
+        val address = session.server
+        val model = AppModel(session)
+        model.startSignIn(address)
+        val latch = CountDownLatch(1)
+        held = "/auth/app/token" to latch
+        model.finishAuth(Uri.parse("hisab://auth?code=mine"))
+        until("asked") { asked.any { "/auth/app/token" in it } }
+        model.startSignIn(address.replace("127.0.0.1", "localhost"))
+        latch.countDown()
+        until("finished") { !model.busy }
+        settle()
+        assertEquals(false, model.signedIn)
+        assertNull(session.token)
+        assertEquals(1, asked.size)
+    }
+
+    @Test fun `connects Gmail once the change before it is done`() {
+        answers["/api/gmail"] = 200 to """{"email":"a@example.com"}"""
+        val model = loaded()
+        model.startGmail()
+        val latch = CountDownLatch(1)
+        held = "/api/categories" to latch
+        model.addCategory("Pets")
+        model.finishAuth(Uri.parse("hisab://auth?code=mine"))
+        settle()
+        assertEquals(false, asked.any { "/api/gmail" in it })
+        latch.countDown()
+        until("connected") { model.message == "a@example.com connected" }
+    }
+
+    @Test fun `is not signed out by a refusal meant for the sign-in before`() {
+        val model = loaded()
+        val latch = CountDownLatch(1)
+        answers["/api/month"] = 401 to """{"error":"Sign in again"}"""
+        held = "/api/month" to latch
+        asked.clear()
+        model.reload()
+        until("asked again") { asked.any { "/api/month" in it } }
+        held = null
+        model.signOut()
+        until("signed out") { !model.signedIn && !model.busy }
+        answers["/api/month"] = 200 to MONTH
+        answers["/auth/app/token"] = 200 to """{"token":"new-token"}"""
+        model.startSignIn(session.server)
+        model.finishAuth(Uri.parse("hisab://auth?code=mine"))
+        until("signed in") { model.signedIn && model.overview != null }
+        latch.countDown()
+        settle()
+        assertEquals(true, model.signedIn)
+        assertEquals("new-token", session.token)
+    }
+
+    @Test fun `keeps the newest answer when an older one comes last`() {
+        val model = loaded()
+        val latch = CountDownLatch(1)
+        held = "/api/state" to latch
+        asked.clear()
+        model.reload()
+        until("asked again") { "GET /api/state" in asked }
+        held = null
+        answers["/api/state"] = 200 to STATE.replace("2026-01", "2026-02")
+        model.reload()
+        until("the newer one") { model.state!!.months == listOf("2026-02") }
+        latch.countDown()
+        settle()
+        assertEquals(listOf("2026-02"), model.state!!.months)
+    }
+
+    @Test fun `saves a limit even if it equals the one last loaded`() {
+        answers["/api/state"] = 200 to STATE.replace(""""limits":[]""", """"limits":[{"categoryId":7,"currency":"AED","amount":50}]""")
+        val model = loaded()
+        assertEquals(50.0, model.limitOf(7, "AED")!!, 0.0)
+        asked.clear()
+        model.saveCategory(Category(7, "Pets", true), "Pets", mapOf("AED" to 50.0))
+        until("saved") { model.message == "Pets saved" }
+        assertEquals(listOf("PUT /api/categories/7", "PUT /api/categories/7/limit"), asked.filter { "GET" !in it })
     }
 
     @Test fun `signs out when the server no longer knows the phone`() {
