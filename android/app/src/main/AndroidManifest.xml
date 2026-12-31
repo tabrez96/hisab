@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Nothing is backed up: the only thing kept on the phone is the sign-in, which is tied to it. -->
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/no_backup"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Hisab"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Hisab" />
+</manifest>
