@@ -124,8 +124,9 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
     if (!code || code.pending.purpose !== purpose || code.pending.expiresAt < Date.now() || !sameString(code.pending.challenge ?? '', challenge)) throw new ledger.UserError(PROBLEMS.expired);
     return code;
   };
-  const toApp = (reply: FastifyReply, params: Record<string, string>): FastifyReply => {
-    const link = `${APP_LINK}?${new URLSearchParams(params)}`;
+  /** Names the challenge, so that the app can tell an answer to an earlier attempt. */
+  const toApp = (reply: FastifyReply, challenge: string, params: Record<string, string>): FastifyReply => {
+    const link = `${APP_LINK}?${new URLSearchParams({ ...params, for: challenge })}`;
     return page(reply, 'Back to Hisab', `<p>If the app does not open by itself, use this button.</p><p><a class="button main" href="${escapeHtml(link)}">Open Hisab</a></p>`, 200, { openApp: link });
   };
   const fromGoogle = async <T>(purpose: string, ask: () => Promise<T>): Promise<T> => {
@@ -162,8 +163,8 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
   app.get('/auth/app', async (req, reply) => {
     const q = z.object({ purpose: z.enum(['login', 'gmail']), challenge: z.string().regex(/^[\w-]{43}$/), email: z.string().max(200).optional() }).parse(req.query);
     if (demoLogin) {
-      if (q.purpose === 'gmail') return toApp(reply, { problem: 'Gmail cannot be connected in the demo.' });
-      return toApp(reply, { code: sealAppCode({ googleCode: '', pending: startAuth(config, 'login', { challenge: q.challenge }).pending }) });
+      if (q.purpose === 'gmail') return toApp(reply, q.challenge, { problem: 'Gmail cannot be connected in the demo.' });
+      return toApp(reply, q.challenge, { code: sealAppCode({ googleCode: '', pending: startAuth(config, 'login', { challenge: q.challenge }).pending }) });
     }
     return sendToGoogle(reply, q.purpose, { challenge: q.challenge, loginHint: q.email });
   });
@@ -184,7 +185,7 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
     const pending = readPending(req);
     reply.clearCookie(PENDING, cookieOptions);
     const problem = !pending || !state || !sameString(state, pending.state) ? PROBLEMS.expired : !code ? PROBLEMS.cancelled : null;
-    if (pending?.challenge) return toApp(reply, problem ? { problem } : { code: sealAppCode({ googleCode: code!, pending }) });
+    if (pending?.challenge) return toApp(reply, pending.challenge, problem ? { problem } : { code: sealAppCode({ googleCode: code!, pending }) });
     try {
       if (problem) throw new ledger.UserError(problem);
       signInBrowser(reply, await signIn(code!, pending!));

@@ -80,6 +80,8 @@ class AppModel(private val session: Session) : ViewModel() {
     private var pageJob: Job? = null
     private var watchJob: Job? = null
     private var changing: Job? = null
+    /** The sign-in is being ended, so nothing more may be loaded with it. */
+    private var leaving = false
     private var stateAsks = 0
     /** The latest question whose answer is on the screen, and the latest that was answered or failed. */
     private var stateShown = 0
@@ -120,6 +122,7 @@ class AppModel(private val session: Session) : ViewModel() {
     /** The browser came back with the server's answer. */
     fun finishAuth(link: Uri) {
         val pending = session.pending ?: return // Not something this app started.
+        if (link.getQueryParameter("for") != pending.challenge) return // An answer to an earlier try.
         session.pending = null
         val code = link.getQueryParameter("code")
         if (code == null) {
@@ -164,12 +167,14 @@ class AppModel(private val session: Session) : ViewModel() {
     private enum class Part { State, Overview, Page }
 
     private fun load(part: Part, block: suspend () -> Unit): Job = viewModelScope.launch(loads) {
+        if (!signedIn || leaving) return@launch
         try {
             block()
             if (part != Part.State) problems.remove(part) // State sees to its own.
         } catch (e: ApiException) {
             currentCoroutineContext().ensureActive() // A stopped load may still fail, and must change nothing.
             if (e.status == 401 && signedIn) {
+                changing?.cancel() // Its result would hide why the person has to sign in again.
                 forget()
                 message = e.message
             } else {
@@ -183,8 +188,9 @@ class AppModel(private val session: Session) : ViewModel() {
         val fresh: ServerState = try {
             api.get("/api/state")
         } catch (e: ApiException) {
+            currentCoroutineContext().ensureActive()
             // Once a later question is settled, only being signed out still matters.
-            if (ask < stateSettled && e.status != 401) throw CancellationException("Out of date")
+            if (ask < stateSettled && e.status != 401) return
             stateSettled = maxOf(stateSettled, ask)
             throw e
         }
@@ -304,6 +310,7 @@ class AppModel(private val session: Session) : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
+                currentCoroutineContext().ensureActive()
                 if (e.status == 401 && signedIn) forget()
                 message = e.message
                 reload() // Part of it may have been saved.
@@ -346,15 +353,21 @@ class AppModel(private val session: Session) : ViewModel() {
 
     fun disconnectChatbot(bot: Chatbot) = act("${bot.name} disconnected") { api.delete("/api/chatbots/${Api.encode(bot.id)}") }
 
+    /** Stops loading meanwhile, or a load may be refused and ask for a new sign-in. */
+    private suspend fun <T> leave(request: suspend () -> T): T {
+        leaving = true
+        loads.cancelChildren()
+        try { return request() } finally { leaving = false }
+    }
+
     fun signOut() = act {
-        loads.cancelChildren() // Else one may be refused meanwhile, and ask for a new sign-in.
         // Signs out on this phone even if the server cannot be reached.
-        try { api.post("/api/logout") } catch (_: ApiException) {}
+        try { leave { api.post("/api/logout") } } catch (_: ApiException) {}
         forget()
     }
 
     fun deleteAccount() = act {
-        val revoked = api.delete("/api/account").flag("revoked")
+        val revoked = leave { api.delete("/api/account") }.flag("revoked")
         forget()
         message = if (revoked) "Your account and all its data are deleted" else "Your data is deleted, but $NOT_REVOKED"
     }

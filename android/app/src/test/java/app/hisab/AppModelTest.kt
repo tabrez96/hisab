@@ -76,6 +76,8 @@ class AppModelTest {
         return AppModel(session).also { it.reload(); until("loaded") { it.state != null && it.overview != null && it.page != null } }
     }
 
+    private fun answer(params: String = "code=mine", challenge: String = session.pending!!.challenge) = Uri.parse("hisab://auth?$params&for=$challenge")
+
     @Test fun `signs in only with the answer it asked for`() {
         answers["/auth/app/token"] = 200 to """{"token":"new-token"}"""
         val address = session.server
@@ -91,7 +93,7 @@ class AppModelTest {
         val page = model.startSignIn("$address/")!!
         assertEquals("/auth/app", page.path)
         assertEquals(session.pending!!.challenge, page.getQueryParameter("challenge"))
-        model.finishAuth(Uri.parse("hisab://auth?code=mine"))
+        model.finishAuth(answer())
         until("signed in") { model.signedIn && model.state != null }
         assertEquals("new-token", session.token)
         assertNull(session.pending)
@@ -119,7 +121,7 @@ class AppModelTest {
         model.startSignIn(address)
         val latch = CountDownLatch(1)
         held = "/auth/app/token" to latch
-        model.finishAuth(Uri.parse("hisab://auth?code=mine"))
+        model.finishAuth(answer())
         until("asked") { asked.any { "/auth/app/token" in it } }
         model.startSignIn(address.replace("127.0.0.1", "localhost"))
         latch.countDown()
@@ -137,7 +139,7 @@ class AppModelTest {
         val latch = CountDownLatch(1)
         held = "/api/categories" to latch
         model.addCategory("Pets")
-        model.finishAuth(Uri.parse("hisab://auth?code=mine"))
+        model.finishAuth(answer())
         settle()
         assertEquals(false, asked.any { "/api/gmail" in it })
         latch.countDown()
@@ -158,7 +160,7 @@ class AppModelTest {
         answers["/api/month"] = 200 to MONTH
         answers["/auth/app/token"] = 200 to """{"token":"new-token"}"""
         model.startSignIn(session.server)
-        model.finishAuth(Uri.parse("hisab://auth?code=mine"))
+        model.finishAuth(answer())
         until("signed in") { model.signedIn && model.overview != null }
         latch.countDown()
         settle()
@@ -246,11 +248,93 @@ class AppModelTest {
             answers["/auth/app/token"] = 200 to answer
             val model = AppModel(session)
             model.startSignIn(session.server)
-            model.finishAuth(Uri.parse("hisab://auth?code=mine"))
+            model.finishAuth(answer())
             until("the message") { model.message != null }
             assertEquals(true, model.message!!.startsWith("The server sent something"))
             assertEquals(false, model.busy || model.signedIn)
         }
+    }
+
+    @Test fun `an answer to an earlier try leaves the present one alone`() {
+        answers["/auth/app/token"] = 200 to """{"token":"new-token"}"""
+        val model = AppModel(session)
+        model.startSignIn(session.server)
+        val first = session.pending!!.challenge
+        model.startSignIn(session.server)
+        model.finishAuth(answer("code=old", first))
+        model.finishAuth(answer("problem=Cancelled", first))
+        model.finishAuth(Uri.parse("hisab://auth?code=nameless"))
+        settle()
+        assertEquals(emptyList<String>(), asked)
+        assertNull(model.message)
+        model.finishAuth(answer())
+        until("signed in") { model.signedIn }
+    }
+
+    @Test fun `loads nothing while signing out or afterwards`() {
+        val model = loaded()
+        val logout = CountDownLatch(1)
+        held = "/api/logout" to logout
+        asked.clear()
+        model.signOut()
+        until("signing out") { "POST /api/logout" in asked }
+        model.refresh()
+        model.show("INR")
+        settle()
+        logout.countDown()
+        until("signed out") { !model.signedIn && !model.busy }
+        model.refresh()
+        settle()
+        assertEquals(listOf("POST /api/logout"), asked.toList())
+        assertEquals(false, model.refreshing)
+        assertNull(model.problem)
+    }
+
+    @Test fun `goes on loading when the account could not be deleted`() {
+        val model = loaded()
+        answers["/api/account"] = 500 to """{"error":"Not deleted"}"""
+        asked.clear()
+        model.deleteAccount()
+        until("loaded again") { model.message == "Not deleted" && asked.any { "/api/month" in it } }
+        assertEquals(true, model.signedIn)
+    }
+
+    @Test fun `keeps watching a sync when an old look at it fails`() {
+        val syncing = STATE.dropLast(1) + ""","syncing":{"done":1,"total":2}}"""
+        answers["/api/state"] = 200 to syncing
+        val model = loaded()
+        val hold = CountDownLatch(1)
+        answers["/api/state"] = 500 to """{"error":"Old"}"""
+        held = "/api/state" to hold
+        asked.clear()
+        until("the watcher's look") { "GET /api/state" in asked }
+        held = null
+        answers["/api/state"] = 200 to syncing.replace("2026-01", "2026-02")
+        model.reload()
+        until("the newer answer") { model.state!!.months == listOf("2026-02") }
+        hold.countDown()
+        settle()
+        answers["/api/state"] = 200 to STATE
+        until("the end of the sync") { model.state!!.syncing == null }
+        assertNull(model.problem)
+    }
+
+    @Test fun `a change does not hide why the person was signed out`() {
+        val model = loaded()
+        answers["/api/categories"] = 200 to "{}"
+        val change = CountDownLatch(1)
+        held = "/api/categories" to change
+        asked.clear()
+        model.addCategory("Pets")
+        until("asked") { "POST /api/categories" in asked }
+        held = null
+        for (path in listOf("/api/state", "/api/month", "/api/transactions")) answers[path] = 401 to """{"error":"Sign in again"}"""
+        model.reload()
+        until("signed out") { !model.signedIn }
+        change.countDown()
+        until("finished") { !model.busy }
+        settle()
+        assertEquals("Sign in again", model.message)
     }
 
     @Test fun `saves a limit even if it equals the one last loaded`() {
