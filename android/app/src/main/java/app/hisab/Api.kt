@@ -9,6 +9,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -60,6 +63,11 @@ data class Transaction(
 /** A failure with a message that can be shown as it is. Status 0 means the server was not reached. */
 class ApiException(val status: Int, override val message: String) : Exception(message)
 
+fun JsonObject.text(name: String): String = value(name) { if (isString) content else null }
+fun JsonObject.number(name: String): Int = value(name) { intOrNull }
+fun JsonObject.flag(name: String): Boolean = value(name) { booleanOrNull }
+private fun <T : Any> JsonObject.value(name: String, read: JsonPrimitive.() -> T?): T = (get(name) as? JsonPrimitive)?.read() ?: throw Api.notUnderstood()
+
 class Api(val server: String, private val token: String?) {
     suspend inline fun <reified T> get(path: String, vararg query: Pair<String, Any?>): T = send("GET", withQuery(path, *query), null).let { read { json.decodeFromString(it) } }
 
@@ -110,8 +118,10 @@ class Api(val server: String, private val token: String?) {
         inline fun <T> read(parse: () -> T): T = try {
             parse()
         } catch (_: IllegalArgumentException) {
-            throw ApiException(0, "The server sent something this app does not understand. The app or the server may need an update.")
+            throw notUnderstood()
         }
+
+        fun notUnderstood() = ApiException(0, "The server sent something this app does not understand. The app or the server may need an update.")
 
         fun encode(value: Any): String = URLEncoder.encode(value.toString(), "UTF-8").replace("+", "%20")
 

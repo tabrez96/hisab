@@ -22,7 +22,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonPrimitive
 
 enum class Screen(val title: String, val icon: Int) {
     Overview("Overview", R.drawable.ic_overview),
@@ -82,7 +81,11 @@ class AppModel(private val session: Session) : ViewModel() {
     private var watchJob: Job? = null
     private var changing: Job? = null
     private var stateAsks = 0
+    /** The latest question whose answer is on the screen, and the latest that was answered or failed. */
     private var stateShown = 0
+    private var stateSettled = 0
+    /** What the rows in [page] were found with. */
+    private var pageFilter: Filter? = null
 
     val months: List<String> get() = (listOf(YearMonth.now().toString()) + state?.months.orEmpty()).distinct().sortedDescending()
 
@@ -130,14 +133,14 @@ class AppModel(private val session: Session) : ViewModel() {
             if (api !== asked) return@launch // Signed out, or signing in elsewhere, in the meantime.
             if (pending.purpose == "login") {
                 act {
-                    val token = asked.post("/auth/app/token", answer).getValue("token").jsonPrimitive.content
+                    val token = asked.post("/auth/app/token", answer).text("token")
                     if (api !== asked) return@act // This server's sign-in must not go to another.
                     session.token = token
                     api = Api(server, token)
                     signedIn = true
                 }
             } else if (signedIn) {
-                act { message = "${asked.post("/api/gmail", answer).getValue("email").jsonPrimitive.content} connected" }
+                act { message = "${asked.post("/api/gmail", answer).text("email")} connected" }
             }
         }
     }
@@ -163,7 +166,7 @@ class AppModel(private val session: Session) : ViewModel() {
     private fun load(part: Part, block: suspend () -> Unit): Job = viewModelScope.launch(loads) {
         try {
             block()
-            problems.remove(part)
+            if (part != Part.State) problems.remove(part) // State sees to its own.
         } catch (e: ApiException) {
             currentCoroutineContext().ensureActive() // A stopped load may still fail, and must change nothing.
             if (e.status == 401 && signedIn) {
@@ -177,11 +180,22 @@ class AppModel(private val session: Session) : ViewModel() {
 
     private suspend fun loadState() {
         val ask = ++stateAsks
-        val fresh: ServerState = api.get("/api/state")
-        if (ask < stateShown) return // A later question was answered first.
+        val fresh: ServerState = try {
+            api.get("/api/state")
+        } catch (e: ApiException) {
+            // Once a later question is settled, only being signed out still matters.
+            if (ask < stateSettled && e.status != 401) throw CancellationException("Out of date")
+            stateSettled = maxOf(stateSettled, ask)
+            throw e
+        }
+        if (ask > stateSettled) {
+            stateSettled = ask
+            problems.remove(Part.State)
+        }
+        if (ask < stateShown) return
         stateShown = ask
         state = fresh
-        if (currency !in fresh.currencies) currency = fresh.currencies.first()
+        if (currency !in fresh.currencies) fresh.currencies.firstOrNull()?.let { currency = it }
         if (fresh.syncing != null) watchSync()
     }
 
@@ -236,13 +250,16 @@ class AppModel(private val session: Session) : ViewModel() {
         pageJob = load(Part.Page) {
             delay(waitMs)
             val parts = coroutineScope { (0..maxOf(0, shown - 1) step PAGE_SIZE).map { async { fetch(it) } }.awaitAll() }
+            pageFilter = filter
             page = TransactionPage(parts.first().total, parts.flatMap { it.transactions }.distinctBy { it.id })
         }
     }
 
     fun loadMore() {
         val now = page ?: return
-        if (pageJob?.isActive == true || now.transactions.size >= now.total) return
+        if (pageJob?.isActive == true) return
+        if (pageFilter != filter) return loadPage() // The rows are still those of an earlier search.
+        if (now.transactions.size >= now.total) return
         pageJob = load(Part.Page) {
             val more = fetch(now.transactions.size)
             page = TransactionPage(more.total, (now.transactions + more.transactions).distinctBy { it.id })
@@ -298,8 +315,8 @@ class AppModel(private val session: Session) : ViewModel() {
 
     fun setCategory(t: Transaction, category: Category) = act {
         val result = api.post("/api/transactions/${t.id}/category", body("categoryId" to category.id))
-        val changed = result.getValue("changed").jsonPrimitive.content.toInt()
-        message = "${result.getValue("merchant").jsonPrimitive.content} is now ${category.name}, here and from now on. ${plural(changed, "transaction")} moved."
+        val changed = result.number("changed")
+        message = "${result.text("merchant")} is now ${category.name}, here and from now on. ${plural(changed, "transaction")} moved."
     }
 
     fun setCounted(t: Transaction, counted: Boolean) = act(if (counted) "${t.merchant} is in your totals" else "${t.merchant} is left out of your totals") {
@@ -323,20 +340,21 @@ class AppModel(private val session: Session) : ViewModel() {
     fun countCardPayments(on: Boolean) = act { api.put("/api/settings/count-card-payments", body("on" to on)) }
 
     fun disconnectGmail(email: String) = act {
-        val revoked = api.delete("/api/gmail/${Api.encode(email)}").getValue("revoked").jsonPrimitive.content.toBoolean()
+        val revoked = api.delete("/api/gmail/${Api.encode(email)}").flag("revoked")
         message = if (revoked) "$email disconnected" else "$email disconnected here, but $NOT_REVOKED"
     }
 
     fun disconnectChatbot(bot: Chatbot) = act("${bot.name} disconnected") { api.delete("/api/chatbots/${Api.encode(bot.id)}") }
 
     fun signOut() = act {
+        loads.cancelChildren() // Else one may be refused meanwhile, and ask for a new sign-in.
         // Signs out on this phone even if the server cannot be reached.
         try { api.post("/api/logout") } catch (_: ApiException) {}
         forget()
     }
 
     fun deleteAccount() = act {
-        val revoked = api.delete("/api/account").getValue("revoked").jsonPrimitive.content.toBoolean()
+        val revoked = api.delete("/api/account").flag("revoked")
         forget()
         message = if (revoked) "Your account and all its data are deleted" else "Your data is deleted, but $NOT_REVOKED"
     }

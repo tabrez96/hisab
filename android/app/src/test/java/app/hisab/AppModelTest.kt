@@ -4,6 +4,7 @@ import android.net.Uri
 import android.os.Looper
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -31,7 +32,7 @@ private const val PAGE = """{"total":0,"transactions":[]}"""
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AppModelTest {
-    private val answers = mutableMapOf("/api/state" to (200 to STATE), "/api/month" to (200 to MONTH), "/api/transactions" to (200 to PAGE))
+    private val answers = ConcurrentHashMap(mapOf("/api/state" to (200 to STATE), "/api/month" to (200 to MONTH), "/api/transactions" to (200 to PAGE)))
     private val asked = CopyOnWriteArrayList<String>()
     /** While set, answers to this path wait. */
     @Volatile private var held: Pair<String, CountDownLatch>? = null
@@ -39,10 +40,11 @@ class AppModelTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         executor = threads
         createContext("/") { exchange ->
-            asked += "${exchange.requestMethod} ${exchange.requestURI}"
-            // Decided on arrival, so that a held answer is an old one.
+            // Both are settled before the test hears of the request, so that a held answer is an old one.
             val answer = answers[exchange.requestURI.path] ?: (200 to "{}")
-            held?.let { (path, latch) -> if (exchange.requestURI.path == path) latch.await(10, TimeUnit.SECONDS) }
+            val hold = held
+            asked += "${exchange.requestMethod} ${exchange.requestURI}"
+            hold?.let { (path, latch) -> if (exchange.requestURI.path == path) latch.await(10, TimeUnit.SECONDS) }
             val (status, body) = answer
             runCatching {
                 exchange.sendResponseHeaders(status, 0)
@@ -178,6 +180,77 @@ class AppModelTest {
         latch.countDown()
         settle()
         assertEquals(listOf("2026-02"), model.state!!.months)
+    }
+
+    @Test fun `keeps an error only from the newest question`() {
+        val model = loaded()
+        fun askTwice(first: Pair<Int, String>, second: Pair<Int, String>, settled: () -> Boolean): CountDownLatch {
+            val hold = CountDownLatch(1)
+            answers["/api/state"] = first
+            held = "/api/state" to hold
+            asked.clear()
+            model.reload()
+            until("asked") { "GET /api/state" in asked }
+            held = null
+            answers["/api/state"] = second
+            model.reload()
+            until("the newer answer", settled)
+            return hold
+        }
+        val broken = 500 to """{"error":"No state"}"""
+        val newer = 200 to STATE.replace("2026-01", "2026-02")
+        askTwice(broken, newer) { model.state!!.months == listOf("2026-02") }.countDown()
+        settle()
+        assertNull(model.problem)
+        askTwice(newer, broken) { model.problem != null }.countDown()
+        settle()
+        assertEquals("No state", model.problem)
+    }
+
+    @Test fun `does not add a new search to the rows of the last one`() {
+        fun rows(from: Int, total: Int) = """{"total":$total,"transactions":[${(from until from + 50).joinToString { """{"id":$it,"date":"2026-01-02","merchant":"M$it","amount":1,"currency":"AED","kind":"purchase","account":"Card","category":"Other","categoryId":1,"counted":true,"possibleDuplicate":false}""" }}]}"""
+        answers["/api/transactions"] = 200 to rows(0, 90)
+        val model = loaded()
+        answers["/api/transactions"] = 500 to """{"error":"No rows"}"""
+        model.showTransactions(Filter(search = "coffee"), typing = true)
+        until("the problem") { model.problem == "No rows" }
+        answers["/api/transactions"] = 200 to rows(200, 90)
+        asked.clear()
+        model.loadMore()
+        until("the new rows") { model.page!!.transactions.first().id == 200L }
+        assertEquals(50, model.page!!.transactions.size)
+        assertEquals(true, asked.single().contains("offset=0"))
+    }
+
+    @Test fun `signs out without asking for a new sign-in`() {
+        val model = loaded()
+        val load = CountDownLatch(1)
+        answers["/api/month"] = 401 to """{"error":"Sign in again"}"""
+        held = "/api/month" to load
+        asked.clear()
+        model.reload()
+        until("asked") { asked.any { "/api/month" in it } }
+        val logout = CountDownLatch(1)
+        held = "/api/logout" to logout
+        model.signOut()
+        until("signing out") { "POST /api/logout" in asked }
+        load.countDown()
+        settle()
+        logout.countDown()
+        until("signed out") { !model.signedIn && !model.busy }
+        assertNull(model.message)
+    }
+
+    @Test fun `says so when an answer lacks what was asked for`() {
+        for (answer in listOf("{}", """{"token":null}""", """{"token":{}}""")) {
+            answers["/auth/app/token"] = 200 to answer
+            val model = AppModel(session)
+            model.startSignIn(session.server)
+            model.finishAuth(Uri.parse("hisab://auth?code=mine"))
+            until("the message") { model.message != null }
+            assertEquals(true, model.message!!.startsWith("The server sent something"))
+            assertEquals(false, model.busy || model.signedIn)
+        }
     }
 
     @Test fun `saves a limit even if it equals the one last loaded`() {
