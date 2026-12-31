@@ -3,7 +3,7 @@ import { sbiCard } from '../server/banks/indian-cards.ts';
 import { GoogleError } from '../server/google.ts';
 import * as ledger from '../server/ledger.ts';
 import { sample } from '../server/samples.ts';
-import { all, config, failGmail, logs, newUser, receive, store } from './harness.ts';
+import { TOKEN, all, config, failGmail, logs, newUser, receive, store } from './harness.ts';
 import { Syncer } from '../server/sync.ts';
 
 describe('recording', () => {
@@ -62,6 +62,57 @@ describe('recording', () => {
 });
 
 describe('shutting down', () => {
+  it('takes in a Gmail connected while another is syncing', async () => {
+    const { user, db } = newUser();
+    const extra = new Syncer(config, store, async () => ({
+      list: async () => {
+        newUser('sub-1', 'second@example.com');
+        return [];
+      },
+      get: async () => null,
+    }));
+    await extra.sync(user.id);
+    expect(db.prepare('SELECT count(*) FROM gmail_connections WHERE last_synced_at > 0').pluck().get()).toBe(2);
+  });
+  it('takes in a Gmail connected at the very moment a sync ends', async () => {
+    for (let ticks = 0; ticks < 12; ticks++) {
+      const { user, db } = newUser(`sub-${ticks}`);
+      const opened: string[] = [];
+      let late = Promise.resolve();
+      const extra = new Syncer(config, store, async (token) => {
+        opened.push(token);
+        return {
+          list: async () => {
+            if (opened.length > 1) return [];
+            for (let i = 0; i < ticks; i++) late = late.then(() => {});
+            late = late.then(() => {
+              db.prepare(`INSERT INTO gmail_connections (email, refresh_token, created_at) VALUES ('late@example.com', 'late', 0)`).run();
+              return extra.sync(user.id);
+            });
+            return [];
+          },
+          get: async () => null,
+        };
+      });
+      await extra.sync(user.id);
+      await late;
+      expect(opened, `${ticks} ticks`).toContain('late');
+      expect(extra.status(user.id)).toBe(null);
+    }
+  });
+  it('leaves a Gmail reconnected during a sync alone when the old access fails', async () => {
+    const { user, db } = newUser();
+    const opened: string[] = [];
+    const extra = new Syncer(config, store, async (token) => {
+      opened.push(token);
+      if (token === 'new') return { list: async () => [], get: async () => null };
+      db.prepare(`UPDATE gmail_connections SET refresh_token = 'new'`).run();
+      throw new GoogleError('invalid_grant');
+    });
+    await extra.sync(user.id);
+    expect(opened).toEqual([TOKEN, 'new']);
+    expect(db.prepare('SELECT status FROM gmail_connections').pluck().get()).toBe('ok');
+  });
   it('starts nothing more once closed, even in the middle of a round', async () => {
     newUser('sub-1', 'a@example.com');
     newUser('sub-2', 'b@example.com');
@@ -70,6 +121,7 @@ describe('shutting down', () => {
     const syncer = new Syncer(config, store, open);
     const timer = vi.spyOn(globalThis, 'setTimeout');
     syncer.start();
+    await Promise.resolve();
     const closing = syncer.close();
     release();
     await closing;
