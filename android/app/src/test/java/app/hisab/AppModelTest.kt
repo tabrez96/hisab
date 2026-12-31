@@ -2,6 +2,8 @@ package app.hisab
 
 import android.net.Uri
 import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -9,12 +11,27 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -41,7 +58,8 @@ class AppModelTest {
         executor = threads
         createContext("/") { exchange ->
             // Both are settled before the test hears of the request, so that a held answer is an old one.
-            val answer = answers[exchange.requestURI.path] ?: (200 to "{}")
+            val offset = Regex("offset=\\d+").find(exchange.requestURI.query.orEmpty())?.value
+            val answer = answers["${exchange.requestURI.path} $offset"] ?: answers[exchange.requestURI.path] ?: (200 to "{}")
             val hold = held
             asked += "${exchange.requestMethod} ${exchange.requestURI}"
             hold?.let { (path, latch) -> if (exchange.requestURI.path == path) latch.await(10, TimeUnit.SECONDS) }
@@ -54,6 +72,8 @@ class AppModelTest {
         start()
     }
     private val session = Session(RuntimeEnvironment.getApplication(), Plain).apply { server = "http://127.0.0.1:${this@AppModelTest.server.address.port}" }
+
+    @get:Rule val compose = createEmptyComposeRule()
 
     @After fun stop() {
         held?.second?.countDown()
@@ -337,6 +357,108 @@ class AppModelTest {
         assertEquals("Sign in again", model.message)
     }
 
+    /** The server's answer: these of [total] transactions. */
+    private fun rows(total: Int, vararg ids: Int) = 200 to ids.joinToString(",", """{"total":$total,"transactions":[""", "]}") {
+        """{"id":$it,"date":"2026-01-02","merchant":"M$it","amount":1,"currency":"AED","kind":"purchase","account":"Card","category":"Other","categoryId":1,"counted":true,"possibleDuplicate":false}"""
+    }
+    private fun AppModel.ids() = page?.transactions?.map { it.id.toInt() }
+    private fun show(content: @Composable () -> Unit) = Robolectric.buildActivity(ComponentActivity::class.java).setup().get().setContent(content = content)
+    private fun waitFor(ready: () -> Boolean) = compose.waitUntil(10_000) { compose.waitForIdle(); ready() }
+
+    @Config(qualifiers = "w411dp-h891dp") // Tall enough to show the end of the list.
+    @Test fun `the list goes on loading after a failure`() {
+        answers["/api/transactions"] = rows(2, 1)
+        val model = loaded()
+        answers["/api/transactions"] = 500 to """{"error":"No rows"}"""
+        show { TransactionsScreen(model, model.state!!) }
+        waitFor { model.problem == "No rows" }
+        answers["/api/transactions"] = rows(2, 1)
+        answers["/api/transactions offset=1"] = rows(2, 2)
+        asked.clear()
+        model.reload()
+        waitFor { model.ids() == listOf(1, 2) }
+        settle()
+        assertEquals(1, asked.count { "offset=1" in it })
+    }
+
+    @Test fun `finds the transaction that arrived while the list was being read`() {
+        answers["/api/transactions"] = rows(2, 1)
+        val model = loaded()
+        answers["/api/transactions"] = rows(3, 3, 1, 2)
+        answers["/api/transactions offset=1"] = rows(3, 1)
+        model.loadMore()
+        until("all three") { model.ids() == listOf(3, 1, 2) }
+        assertNull(model.problem)
+    }
+
+    @Config(qualifiers = "w411dp-h891dp")
+    @Test fun `does not ask for ever when no more rows come`() {
+        answers["/api/transactions"] = rows(2, 1)
+        val model = loaded()
+        asked.clear()
+        show { TransactionsScreen(model, model.state!!) }
+        waitFor { model.problem != null || asked.size > 20 }
+        settle(); compose.waitForIdle(); settle()
+        assertEquals("The list changed while it was loading", model.problem)
+        assertEquals(listOf(1), model.ids())
+        assertEquals(asked.toString(), 3, asked.size)
+    }
+
+    @Test fun `keeps what was typed until a category is saved`() {
+        answers["/api/state"] = 200 to STATE.replace(""""categories":[]""", """"categories":[{"id":7,"name":"Fuel","removable":true}]""")
+        answers["/api/categories"] = 400 to """{"error":"Taken"}"""
+        answers["/api/categories/7"] = 400 to """{"error":"Taken too"}"""
+        val model = loaded()
+        show { CategoriesScreen(model, model.state!!) }
+        compose.onNode(hasSetTextAction()).performTextInput("Dining")
+        compose.onNodeWithText("Add").performClick()
+        waitFor { model.message == "Taken" && !model.busy }
+        compose.onNode(hasSetTextAction()).assertTextContains("Dining")
+        answers["/api/categories"] = 200 to "{}"
+        compose.onNodeWithText("Add").performClick()
+        waitFor { model.message == "Dining added" && !model.busy }
+        compose.onNodeWithText("Dining").assertDoesNotExist()
+
+        compose.onNodeWithText("Fuel").performClick()
+        compose.onNode(hasSetTextAction() and hasText("Name")).performTextReplacement("Petrol")
+        compose.onNodeWithText("Save").performClick()
+        waitFor { model.message == "Taken too" && !model.busy }
+        compose.onNodeWithText("Petrol").assertExists()
+        answers["/api/categories/7"] = 200 to "{}"
+        val save = CountDownLatch(1)
+        held = "/api/categories/7" to save
+        compose.onNodeWithText("Save").performClick()
+        waitFor { model.busy }
+        val fields = compose.onAllNodes(hasSetTextAction() or hasText("limit a month", substring = true) or hasText("Petrol"))
+        assertEquals(3, fields.fetchSemanticsNodes().size) // The name and two limits: nothing typed now could be saved.
+        repeat(3) { fields[it].assertIsNotEnabled() }
+        save.countDown()
+        waitFor { model.message == "Petrol saved" && !model.busy }
+        compose.onNodeWithText("Save").assertDoesNotExist()
+    }
+
+    @Test fun `offers no second change while one is being sent`() {
+        answers["/api/state"] = 200 to STATE.replace(""""chatbots":[]""", """"chatbots":[{"id":"b","name":"Bot","createdAt":0}]""")
+            .replace(""""gmail":[]""", """"gmail":[{"email":"a@example.com","status":"ok","lastSyncedAt":null}]""")
+        val model = loaded()
+        show { SettingsScreen(model, model.state!!) {} }
+        val change = CountDownLatch(1)
+        held = "/api/settings/count-card-payments" to change
+        val buttons = listOf("Disconnect", "Sign out", "Delete account")
+        fun nodes() = buttons.flatMap { b -> compose.onAllNodesWithText(b).let { all -> List(all.fetchSemanticsNodes().size) { all[it] } } }
+        assertEquals(4, nodes().size)
+        nodes().forEach { it.assertIsEnabled() }
+        compose.onNodeWithText("Delete account").performScrollTo().performClick()
+        compose.onNodeWithText("Delete everything").assertIsEnabled()
+        model.countCardPayments(true)
+        waitFor { model.busy }
+        nodes().forEach { it.assertIsNotEnabled() }
+        compose.onNodeWithText("Delete everything").assertIsNotEnabled()
+        change.countDown()
+        waitFor { !model.busy }
+        nodes().forEach { it.assertIsEnabled() }
+    }
+
     @Test fun `saves a limit even if it equals the one last loaded`() {
         answers["/api/state"] = 200 to STATE.replace(""""limits":[]""", """"limits":[{"categoryId":7,"currency":"AED","amount":50}]""")
         val model = loaded()
@@ -345,6 +467,30 @@ class AppModelTest {
         model.saveCategory(Category(7, "Pets", true), "Pets", mapOf("AED" to 50.0))
         until("saved") { model.message == "Pets saved" }
         assertEquals(listOf("PUT /api/categories/7", "PUT /api/categories/7/limit"), asked.filter { "GET" !in it })
+    }
+
+    @Test fun `shows a saved category before the server is asked again`() {
+        fun state(name: String, limit: Int) = 200 to STATE.replace(""""categories":[]""", """"categories":[{"id":7,"name":"$name","removable":true}]""")
+            .replace(""""limits":[]""", """"limits":[{"categoryId":7,"currency":"AED","amount":$limit},{"categoryId":7,"currency":"INR","amount":9}]""")
+        answers["/api/state"] = state("Pets", 50)
+        val model = loaded()
+        val old = CountDownLatch(1)
+        held = "/api/state" to old
+        asked.clear()
+        model.reload()
+        until("asked before the change") { "GET /api/state" in asked }
+        val new = CountDownLatch(1)
+        held = "/api/state" to new
+        answers["/api/state"] = state("Animals", 100)
+        fun saved() = assertEquals(listOf("Animals", 100.0, null), listOf(model.state!!.categories.single().name, model.limitOf(7, "AED"), model.limitOf(7, "INR")))
+        model.saveCategory(model.state!!.categories.single(), " Animals ", mapOf("AED" to 100.0, "INR" to null)) { saved() }
+        until("saved") { model.message == "Animals saved" && !model.busy }
+        saved()
+        old.countDown() // An answer from before the change must not undo it.
+        settle()
+        saved()
+        new.countDown()
+        until("the new answer") { model.limitOf(7, "INR") == 9.0 }
     }
 
     @Test fun `signs out when the server no longer knows the phone`() {

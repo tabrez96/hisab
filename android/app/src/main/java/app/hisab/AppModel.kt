@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -60,7 +61,7 @@ class AppModel(private val session: Session) : ViewModel() {
         private set
     var filter by mutableStateOf(Filter())
         private set
-    var page by mutableStateOf<TransactionPage?>(null)
+    var page by mutableStateOf<TransactionPage?>(null, referentialEqualityPolicy()) // Even the same rows again are news to the list.
         private set
     var screen by mutableStateOf(Screen.Overview)
     var refreshing by mutableStateOf(false)
@@ -198,7 +199,7 @@ class AppModel(private val session: Session) : ViewModel() {
             stateSettled = ask
             problems.remove(Part.State)
         }
-        if (ask < stateShown) return
+        if (ask <= stateShown) return
         stateShown = ask
         state = fresh
         if (currency !in fresh.currencies) fresh.currencies.firstOrNull()?.let { currency = it }
@@ -249,15 +250,21 @@ class AppModel(private val session: Session) : ViewModel() {
         "currency" to currency, "month" to filter.month, "search" to filter.search, "categoryId" to filter.categoryId, "accountId" to filter.account?.id, "offset" to offset,
     )
 
+    /** At least the first [count] rows, or all there are. */
+    private suspend fun fetchFirst(count: Int): TransactionPage {
+        val parts = coroutineScope { (0..maxOf(0, count - 1) step PAGE_SIZE).map { async { fetch(it) } }.awaitAll() }
+        return TransactionPage(parts.first().total, parts.flatMap { it.transactions }.distinctBy { it.id })
+    }
+
     /** Loads as many as are already shown, so that a change does not lose the reader's place. */
     private fun loadPage(waitMs: Long = 0) {
         val shown = page?.transactions?.size ?: 0
         pageJob?.cancel()
         pageJob = load(Part.Page) {
             delay(waitMs)
-            val parts = coroutineScope { (0..maxOf(0, shown - 1) step PAGE_SIZE).map { async { fetch(it) } }.awaitAll() }
+            val first = fetchFirst(shown)
             pageFilter = filter
-            page = TransactionPage(parts.first().total, parts.flatMap { it.transactions }.distinctBy { it.id })
+            page = first
         }
     }
 
@@ -267,8 +274,15 @@ class AppModel(private val session: Session) : ViewModel() {
         if (pageFilter != filter) return loadPage() // The rows are still those of an earlier search.
         if (now.transactions.size >= now.total) return
         pageJob = load(Part.Page) {
-            val more = fetch(now.transactions.size)
-            page = TransactionPage(more.total, (now.transactions + more.transactions).distinctBy { it.id })
+            val shown = now.transactions.size
+            val more = fetch(shown)
+            var next = TransactionPage(more.total, (now.transactions + more.transactions).distinctBy { it.id })
+            if (next.transactions.size == shown) {
+                // A newer transaction has moved the rest along, so read from the top. If that brings nothing either, stop: the list asks again whenever the page changes.
+                next = fetchFirst(shown + PAGE_SIZE)
+                if (next.transactions.size <= shown && next.transactions.size < next.total) throw ApiException(0, "The list changed while it was loading")
+            }
+            page = next
         }
     }
 
@@ -298,14 +312,15 @@ class AppModel(private val session: Session) : ViewModel() {
 
     // ---------- Changes ----------
 
-    /** Makes one change, then loads again either way. Problems are shown as a message. */
-    private fun act(done: String? = null, change: suspend () -> Unit) {
+    /** Makes one change, then loads again either way. Problems are shown as a message. [then] runs only if it worked. */
+    private fun act(done: String? = null, then: () -> Unit = {}, change: suspend () -> Unit) {
         if (busy) return
         busy = true
         changing = viewModelScope.launch {
             try {
                 change()
                 if (done != null) message = done
+                then()
                 reload()
             } catch (e: CancellationException) {
                 throw e
@@ -330,19 +345,27 @@ class AppModel(private val session: Session) : ViewModel() {
         api.post("/api/transactions/${t.id}/counted", body("counted" to counted))
     }
 
-    fun addCategory(name: String) = act("${name.trim()} added") { api.post("/api/categories", body("name" to name)) }
+    fun addCategory(name: String, then: () -> Unit = {}) = act("${name.trim()} added", then) { api.post("/api/categories", body("name" to name)) }
 
     /** Sends all of it, because what this phone last loaded may be out of date. */
-    fun saveCategory(category: Category, name: String, limits: Map<String, Double?>) = act("${name.trim()} saved") {
+    fun saveCategory(category: Category, name: String, limits: Map<String, Double?>, then: () -> Unit = {}) = act("${name.trim()} saved", then) {
         api.put("/api/categories/${category.id}", body("name" to name))
         for ((currency, amount) in limits) {
             api.put("/api/categories/${category.id}/limit", body("currency" to currency, "amount" to amount))
+        }
+        // Shown at once, or the category could be opened again with the old values and saved with them.
+        stateShown = stateAsks
+        state = state?.let { now ->
+            now.copy(
+                categories = now.categories.map { if (it.id == category.id) it.copy(name = name.trim()) else it },
+                limits = now.limits.filterNot { it.categoryId == category.id && it.currency in limits } + limits.mapNotNull { (currency, amount) -> amount?.let { SetLimit(category.id, currency, it) } },
+            )
         }
     }
 
     fun limitOf(categoryId: Long, currency: String): Double? = state?.limits?.find { it.categoryId == categoryId && it.currency == currency }?.amount
 
-    fun removeCategory(category: Category) = act("${category.name} removed") { api.delete("/api/categories/${category.id}") }
+    fun removeCategory(category: Category, then: () -> Unit = {}) = act("${category.name} removed", then) { api.delete("/api/categories/${category.id}") }
 
     fun countCardPayments(on: Boolean) = act { api.put("/api/settings/count-card-payments", body("on" to on)) }
 
