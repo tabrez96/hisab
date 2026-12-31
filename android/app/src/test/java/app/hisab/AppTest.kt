@@ -15,9 +15,9 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import java.io.File
 import java.net.URL
@@ -63,8 +63,10 @@ class AppTest {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
 
         // Signing in: the app opens the browser, and the server's page sends it back.
-        waitFor("Server address"); shot("signin")
-        compose.onNode(hasSetTextAction()).performTextInput("ftp://nowhere"); tap("Sign in with Google")
+        waitFor("Sign in with Google"); shot("signin")
+        if (BuildConfig.SERVER.isNotEmpty()) tap("Use another server")
+        waitFor("Server address")
+        compose.onNode(hasSetTextAction()).performTextReplacement("ftp://nowhere"); tap("Sign in with Google")
         waitFor("Enter the server's address")
         compose.onNode(hasSetTextAction()).performTextReplacement(server); tap("Sign in with Google")
         compose.waitForIdle()
@@ -72,6 +74,8 @@ class AppTest {
         val link = Regex("href=\"(hisab:[^\"]+)\"").find(URL(opened.toString()).readText())!!.groupValues[1].replace("&#38;", "&")
         activity.newIntent(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
         waitFor("From alert emails, not verified"); compose.waitUntil(15_000) { compose.onAllNodesWithText("Reading bank alerts", true).fetchSemanticsNodes().isEmpty() }
+        // Last month, because this one may have only just begun.
+        compose.onNodeWithContentDescription("Earlier month").performClick()
         waitFor("Over limit"); shot("overview-aed")
 
         // The two currencies are separate.
