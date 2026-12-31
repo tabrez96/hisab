@@ -76,12 +76,17 @@ export class Syncer {
     if (this.closed || this.stopped.has(userId)) return Promise.resolve();
     const current = this.running.get(userId);
     if (current) return current;
-    const run = this.syncAll(userId).finally(() => {
-      this.running.delete(userId);
-      this.progress.delete(userId);
+    // Starts a moment later, so that it is listed as running before it can end.
+    const run: Promise<void> = Promise.resolve().then(() => this.syncAll(userId)).finally(() => {
+      if (this.running.get(userId) === run) this.release(userId);
     });
     this.running.set(userId, run);
     return run;
+  }
+
+  private release(userId: string): void {
+    this.running.delete(userId);
+    this.progress.delete(userId);
   }
 
   /** Stops a user's sync for good and waits for it to end, ahead of deleting their data. */
@@ -91,13 +96,15 @@ export class Syncer {
   }
 
   private async syncAll(userId: string): Promise<void> {
+    if (this.stopped.has(userId)) return;
     const db = this.store.user(userId);
     const connections = db.prepare(`SELECT email, refresh_token AS token, synced_through AS syncedThrough FROM gmail_connections WHERE status <> 'reconnect'`);
     const done = new Set<string>();
     // Asked again after each one, since a Gmail can be connected, reconnected or removed meanwhile.
     for (;;) {
       const connection = (connections.all() as Connection[]).find((c) => !done.has(`${c.email} ${c.token}`));
-      if (!connection) return;
+      // Released in the same step as the last look, so a Gmail connected after it starts a new sync.
+      if (!connection) return this.release(userId);
       done.add(`${connection.email} ${connection.token}`);
       let status = 'ok';
       try {

@@ -41,6 +41,29 @@ describe('privacy', () => {
     await syncer.sync(user.id);
     expect(existsSync(path)).toBe(false);
   });
+  it('says so when a Gmail being disconnected as the account is deleted keeps its access', async () => {
+    const headers = await signIn();
+    for (const first of ['/api/gmail/a@example.com', '/api/account']) {
+      const mine = first === '/api/account' ? await signIn() : headers;
+      newUser();
+      const answers: ((ok: boolean) => void)[] = [];
+      const slow = await buildApp({ config, store, syncer, revokeToken: () => new Promise((done) => answers.push(done)) });
+      const stop = vi.spyOn(syncer, 'stop');
+      const urls = ['/api/gmail/a@example.com', '/api/account'];
+      if (first === '/api/account') urls.reverse();
+      const calls = [];
+      for (const url of urls) {
+        calls.push(slow.inject({ method: 'DELETE', url, headers: mine }).then((r) => [url, r.json()] as const));
+        await vi.waitFor(() => expect(answers.length + stop.mock.calls.length).toBeGreaterThanOrEqual(calls.length));
+      }
+      const refuse = setInterval(() => answers.forEach((done) => done(false)), 5);
+      const results = Object.fromEntries(await Promise.all(calls));
+      clearInterval(refuse);
+      expect(results['/api/account']).toEqual({ revoked: false });
+      stop.mockRestore();
+      await slow.close();
+    }
+  });
   it('writes no tokens, email text or search text to the logs', async () => {
     const headers = await signIn();
     failGmail(new Error(`failed with ${TOKEN} for BOOKNOOK`));
@@ -64,7 +87,9 @@ describe('privacy', () => {
     expect((await app.inject({ method: 'POST', url: '/api/gmail', headers, payload: { code, verifier: VERIFIER } })).statusCode).toBe(400);
   });
   it('answers the app API only to the app, never to a browser cookie', async () => {
-    expect((await app.inject({ url: '/api/state', headers: await browser() })).statusCode).toBe(401);
+    const web = await browser();
+    expect((await app.inject({ url: '/api/state', headers: web })).statusCode).toBe(401);
+    expect((await app.inject({ url: '/api/state', headers: { authorization: `Bearer ${web.cookie!.split('=')[1]}` } })).statusCode).toBe(401);
     expect((await app.inject({ method: 'DELETE', url: '/api/account' })).statusCode).toBe(401);
     const headers = await signIn();
     expect((await app.inject({ url: '/api/state', headers })).statusCode).toBe(200);

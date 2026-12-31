@@ -76,22 +76,24 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
 
   // ---------- Sessions ----------
 
-  const userOf = (token: string | null | undefined): User | null => {
+  /** Hashed together with what it is for, so a browser's session never works as the app's. */
+  const sessionHash = (use: 'app' | 'browser', token: string) => sha256(`${use}:${token}`);
+  const userOf = (use: 'app' | 'browser', token: string | null | undefined): User | null => {
     if (!token) return null;
-    const row = control.prepare('SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?').get(sha256(token), Date.now());
+    const row = control.prepare('SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?').get(sessionHash(use, token), Date.now());
     return (row as User | undefined) ?? null;
   };
-  const newSession = (user: User, lasts: number): string => {
+  const newSession = (use: 'app' | 'browser', user: User): string => {
     const token = newToken();
     control.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-    control.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(sha256(token), user.id, Date.now() + lasts);
+    control.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(sessionHash(use, token), user.id, Date.now() + (use === 'app' ? APP_SESSION : BROWSER_SESSION));
     return token;
   };
   const bearer = (req: FastifyRequest): string | null => req.headers.authorization?.match(/^Bearer ([\w-]+)$/i)?.[1] ?? null;
   /** Only our own consent page may be returned to after signing in. */
   const safeNext = (raw: unknown): string | undefined => (typeof raw === 'string' && raw.startsWith('/oauth/authorize?') ? raw : undefined);
   const signInBrowser = (reply: FastifyReply, user: User): void => {
-    reply.setCookie(SESSION, newSession(user, BROWSER_SESSION), { ...cookieOptions, maxAge: BROWSER_SESSION / 1000 });
+    reply.setCookie(SESSION, newSession('browser', user), { ...cookieOptions, maxAge: BROWSER_SESSION / 1000 });
   };
 
   // ---------- Going to Google and back ----------
@@ -193,7 +195,7 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
     reply.header('cache-control', 'no-store');
     const { code, verifier } = z.object({ code: z.string().max(4000), verifier: z.string().max(200) }).parse(req.body);
     const { googleCode, pending } = openAppCode(code, verifier, 'login');
-    return { token: newSession(await signIn(googleCode, pending), APP_SESSION) };
+    return { token: newSession('app', await signIn(googleCode, pending)) };
   });
 
   app.get('/', async (_req, reply) => page(reply, 'Hisab', `<p>This is a Hisab server. Open the Hisab app on your Android phone and enter this address:</p><p><strong>${escapeHtml(config.publicUrl)}</strong></p>`));
@@ -204,8 +206,13 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
     const users = new WeakMap<FastifyRequest, User>();
     /** Accounts deleted, or being deleted, since the server started. */
     const leaving = new Set<string>();
-    /** Gmails being connected now, which a deletion waits for. */
-    const links = new Set<{ userId: string; done: Promise<string> }>();
+    /** Gmails being connected or disconnected now, which a deletion waits for. False means Google was not told to end the access. */
+    const unfinished = new Set<{ userId: string; ended: Promise<boolean> }>();
+    const track = (userId: string, ended: Promise<boolean>): void => {
+      const item = { userId, ended };
+      unfinished.add(item);
+      void ended.finally(() => unfinished.delete(item));
+    };
     const connectGmail = async (userId: string, googleCode: string, pending: PendingAuth): Promise<string> => {
       const tokens = await fromGoogle('gmail', () => exchangeCode(config, googleCode, pending.verifier));
       let address = '';
@@ -231,9 +238,9 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
       reply.header('cache-control', 'no-store');
       // Never a cookie, so no other site can make a browser call this.
       const token = bearer(req);
-      const user = userOf(token);
+      const user = userOf('app', token);
       if (!user) return reply.code(401).send({ error: 'Sign in again' });
-      control.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at < ?').run(Date.now() + APP_SESSION, sha256(token!), Date.now() + APP_SESSION - DAY);
+      control.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at < ?').run(Date.now() + APP_SESSION, sessionHash('app', token!), Date.now() + APP_SESSION - DAY);
       users.set(req, user);
     });
     const me = (req: FastifyRequest): User => users.get(req)!;
@@ -303,31 +310,28 @@ export async function buildApp({ config, store, syncer, demoLogin, revokeToken =
       const { googleCode, pending } = openAppCode(code, verifier, 'gmail');
       const userId = me(req).id;
       if (leaving.has(userId)) throw new ledger.UserError(PROBLEMS.deleted);
-      const link = { userId, done: connectGmail(userId, googleCode, pending) };
-      links.add(link);
-      try {
-        return { email: await link.done };
-      } finally {
-        links.delete(link);
-      }
+      const address = connectGmail(userId, googleCode, pending);
+      track(userId, address.then(() => true, (error: Error) => error.message !== PROBLEMS.deletedNotRevoked));
+      return { email: await address };
     });
     api.delete('/gmail/:email', async (req) => {
       const email = (req.params as { email: string }).email;
       const token = db(req).prepare('DELETE FROM gmail_connections WHERE email = ? RETURNING refresh_token').pluck().get(email) as string | undefined;
-      return { revoked: token ? await revokeToken(token) : true };
+      const ended = token ? revokeToken(token) : Promise.resolve(true);
+      track(me(req).id, ended);
+      return { revoked: await ended };
     });
     api.post('/logout', async (req) => {
-      control.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(bearer(req)!));
+      control.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sessionHash('app', bearer(req)!));
       return {};
     });
     api.delete('/account', async (req) => {
       const user = me(req);
       leaving.add(user.id); // From here, a Gmail still being connected gives its access back.
-      const unfinished = Promise.allSettled([...links].filter((l) => l.userId === user.id).map((l) => l.done));
-      await syncer.stop(user.id);
       const tokens = db(req).prepare('SELECT refresh_token FROM gmail_connections').pluck().all() as string[];
-      const kept = (await unfinished).some((l) => l.status === 'rejected' && (l.reason as Error).message === PROBLEMS.deletedNotRevoked);
-      const revoked = (await Promise.all(tokens.map(revokeToken))).every(Boolean) && !kept;
+      const others = [...unfinished].filter((u) => u.userId === user.id).map((u) => u.ended);
+      await syncer.stop(user.id);
+      const revoked = (await Promise.all([...others, ...tokens.map(revokeToken)])).every(Boolean);
       store.deleteUser(user.id);
       log('account_deleted', { gmail_revoked: revoked });
       return { revoked };
