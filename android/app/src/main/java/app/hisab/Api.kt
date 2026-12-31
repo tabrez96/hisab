@@ -64,8 +64,8 @@ data class Transaction(
 class ApiException(val status: Int, override val message: String) : Exception(message)
 
 fun JsonObject.text(name: String): String = value(name) { if (isString) content else null }
-fun JsonObject.number(name: String): Int = value(name) { intOrNull }
-fun JsonObject.flag(name: String): Boolean = value(name) { booleanOrNull }
+fun JsonObject.number(name: String): Int = value(name) { if (isString) null else intOrNull }
+fun JsonObject.flag(name: String): Boolean = value(name) { if (isString) null else booleanOrNull }
 private fun <T : Any> JsonObject.value(name: String, read: JsonPrimitive.() -> T?): T = (get(name) as? JsonPrimitive)?.read() ?: throw Api.notUnderstood()
 
 class Api(val server: String, private val token: String?) {

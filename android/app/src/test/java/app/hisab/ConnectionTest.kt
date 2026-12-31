@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -94,5 +95,15 @@ class ConnectionTest {
             val failure = runBlocking { runCatching { Api(address, null).post("/x") } }.exceptionOrNull()
             assertEquals(address, "That server address does not look right.", (failure as? ApiException)?.message)
         }
+    }
+
+    @Test fun `takes only the kind of value it asks for`() {
+        val answer = body("number" to 3, "flag" to true, "text" to "x", "quotedNumber" to "3", "quotedFlag" to "true")
+        assertEquals(3, answer.number("number"))
+        assertEquals(true, answer.flag("flag"))
+        assertEquals("x", answer.text("text"))
+        assertThrows(ApiException::class.java) { answer.number("quotedNumber") }
+        assertThrows(ApiException::class.java) { answer.flag("quotedFlag") }
+        assertThrows(ApiException::class.java) { answer.text("number") }
     }
 }
