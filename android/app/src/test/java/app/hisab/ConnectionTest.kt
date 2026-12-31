@@ -47,6 +47,8 @@ class ConnectionTest {
             val (status, body) = when (exchange.requestURI.path) {
                 "/ok" -> 200 to """{"id":1,"name":"Dining","removable":true,"added":"later"}"""
                 "/moved" -> 302 to ""
+                "/other" -> 200 to "<html>"
+                "/list" -> 200 to "[]"
                 "/refused" -> 400 to """{"error":"That name is taken"}"""
                 else -> 502 to "<html>"
             }
@@ -62,7 +64,10 @@ class ConnectionTest {
             assertEquals(302, failure("/moved").status)
             assertEquals("That name is taken", failure("/refused").message)
             assertEquals("Something went wrong on the server. Try again.", failure("/broken").message)
-            assertEquals(listOf("/ok", "/moved", "/refused", "/broken").map { "$it Bearer secret" }, seen)
+            for (path in listOf("/other", "/list")) assertEquals(true, failure(path).message.startsWith("The server sent something"))
+            val get = runBlocking { runCatching { api.get<Category>("/other") } }.exceptionOrNull() as ApiException
+            assertEquals(true, get.message.startsWith("The server sent something"))
+            assertEquals(listOf("/ok", "/moved", "/refused", "/broken", "/other", "/list", "/other").map { "$it Bearer secret" }, seen)
         } finally {
             server.stop(0)
         }

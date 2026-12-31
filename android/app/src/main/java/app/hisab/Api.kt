@@ -61,12 +61,14 @@ data class Transaction(
 class ApiException(val status: Int, override val message: String) : Exception(message)
 
 class Api(val server: String, private val token: String?) {
-    suspend inline fun <reified T> get(path: String, vararg query: Pair<String, Any?>): T = json.decodeFromString(send("GET", withQuery(path, *query), null))
+    suspend inline fun <reified T> get(path: String, vararg query: Pair<String, Any?>): T = send("GET", withQuery(path, *query), null).let { read { json.decodeFromString(it) } }
 
-    suspend fun post(path: String, body: JsonObject? = null): JsonObject = json.parseToJsonElement(send("POST", path, body)).jsonObject
-    suspend fun put(path: String, body: JsonObject): JsonObject = json.parseToJsonElement(send("PUT", path, body)).jsonObject
-    suspend fun patch(path: String, body: JsonObject): JsonObject = json.parseToJsonElement(send("PATCH", path, body)).jsonObject
-    suspend fun delete(path: String): JsonObject = json.parseToJsonElement(send("DELETE", path, null)).jsonObject
+    suspend fun post(path: String, body: JsonObject? = null): JsonObject = change("POST", path, body)
+    suspend fun put(path: String, body: JsonObject): JsonObject = change("PUT", path, body)
+    suspend fun patch(path: String, body: JsonObject): JsonObject = change("PATCH", path, body)
+    suspend fun delete(path: String): JsonObject = change("DELETE", path, null)
+
+    private suspend fun change(method: String, path: String, body: JsonObject?): JsonObject = send(method, path, body).let { read { json.parseToJsonElement(it).jsonObject } }
 
     suspend fun send(method: String, path: String, body: JsonObject?): String = withContext(Dispatchers.IO) {
         val connection = try {
@@ -102,6 +104,13 @@ class Api(val server: String, private val token: String?) {
 
     companion object {
         val json = Json { ignoreUnknownKeys = true }
+
+        /** Something other than Hisab may answer, such as a proxy's own page. */
+        inline fun <T> read(parse: () -> T): T = try {
+            parse()
+        } catch (_: IllegalArgumentException) {
+            throw ApiException(0, "The server sent something this app does not understand. The app or the server may need an update.")
+        }
 
         fun encode(value: Any): String = URLEncoder.encode(value.toString(), "UTF-8").replace("+", "%20")
 
