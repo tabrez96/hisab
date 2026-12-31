@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], application = TestApp::class)
 class FormatTest {
     @Test fun `groups each currency as its country does`() {
         assertEquals("₹1,23,456.70", money(123456.7, "INR"))
