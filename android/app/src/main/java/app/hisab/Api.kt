@@ -72,7 +72,9 @@ class Api(val server: String, private val token: String?) {
 
     suspend fun send(method: String, path: String, body: JsonObject?): String = withContext(Dispatchers.IO) {
         val connection = try {
-            URL(server + path).openConnection() as HttpURLConnection
+            val url = URL(server + path)
+            if (url.port > 65535) throw IOException()
+            url.openConnection() as? HttpURLConnection ?: throw IOException()
         } catch (_: IOException) {
             throw ApiException(0, "That server address does not look right.")
         }
@@ -100,7 +102,7 @@ class Api(val server: String, private val token: String?) {
     }
 
     private fun errorIn(text: String): String =
-        runCatching { json.parseToJsonElement(text).jsonObject["error"]!!.jsonPrimitive.content }.getOrDefault("Something went wrong on the server. Try again.")
+        runCatching { json.parseToJsonElement(text).jsonObject["error"]!!.jsonPrimitive.content.ifBlank { null } }.getOrNull() ?: "Something went wrong on the server. Try again."
 
     companion object {
         val json = Json { ignoreUnknownKeys = true }

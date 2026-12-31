@@ -58,7 +58,11 @@ class Session(context: Context, private val vault: Vault) {
 
     var server: String
         get() = prefs.getString("server", null) ?: BuildConfig.SERVER
-        set(value) = prefs.edit { putString("server", value) }
+        set(value) = prefs.edit(commit = true) {
+            // A sign-in belongs to the server that gave it, and must never be sent to another.
+            if (value != server) remove("token").remove("pending")
+            putString("server", value)
+        }
     var currency: String?
         get() = prefs.getString("currency", null)
         set(value) = prefs.edit { putString("currency", value) }

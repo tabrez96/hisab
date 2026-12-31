@@ -8,5 +8,6 @@
         android:icon="@mipmap/ic_launcher"
         android:label="Hisab"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Hisab" />
+        android:theme="@style/Theme.Hisab"
+        android:usesCleartextTraffic="false" />
 </manifest>

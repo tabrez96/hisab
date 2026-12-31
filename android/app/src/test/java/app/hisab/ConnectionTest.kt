@@ -39,6 +39,20 @@ class ConnectionTest {
         assertNull(kept.getString("token", null))
     }
 
+    @Test fun `forgets the sign-in when the server changes`() {
+        val session = Session(RuntimeEnvironment.getApplication(), Reversing()).apply {
+            server = "https://one.example"
+            token = "secret-token"
+            pending = PendingAuth("login", "verifier")
+            server = "https://one.example"
+        }
+        assertEquals("secret-token", session.token)
+        assertEquals("verifier", session.pending!!.verifier)
+        session.server = "https://two.example"
+        assertNull(session.token)
+        assertNull(session.pending)
+    }
+
     @Test fun `sends the sign-in only to the server it belongs to`() {
         val seen = mutableListOf<String>()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -50,6 +64,7 @@ class ConnectionTest {
                 "/other" -> 200 to "<html>"
                 "/list" -> 200 to "[]"
                 "/refused" -> 400 to """{"error":"That name is taken"}"""
+                "/silent" -> 400 to """{"error":""}"""
                 else -> 502 to "<html>"
             }
             exchange.responseHeaders.add("Location", "/elsewhere")
@@ -64,13 +79,17 @@ class ConnectionTest {
             assertEquals(302, failure("/moved").status)
             assertEquals("That name is taken", failure("/refused").message)
             assertEquals("Something went wrong on the server. Try again.", failure("/broken").message)
+            assertEquals("Something went wrong on the server. Try again.", failure("/silent").message)
             for (path in listOf("/other", "/list")) assertEquals(true, failure(path).message.startsWith("The server sent something"))
             val get = runBlocking { runCatching { api.get<Category>("/other") } }.exceptionOrNull() as ApiException
             assertEquals(true, get.message.startsWith("The server sent something"))
-            assertEquals(listOf("/ok", "/moved", "/refused", "/broken", "/other", "/list", "/other").map { "$it Bearer secret" }, seen)
+            assertEquals(listOf("/ok", "/moved", "/refused", "/broken", "/silent", "/other", "/list", "/other").map { "$it Bearer secret" }, seen)
         } finally {
             server.stop(0)
         }
-        assertEquals(0, (runBlocking { runCatching { Api("nonsense", null).post("/x") } }.exceptionOrNull() as ApiException).status)
+        for (address in listOf("nonsense", "file:///tmp", "http://127.0.0.1:99999")) {
+            val failure = runBlocking { runCatching { Api(address, null).post("/x") } }.exceptionOrNull()
+            assertEquals(address, "That server address does not look right.", (failure as? ApiException)?.message)
+        }
     }
 }
