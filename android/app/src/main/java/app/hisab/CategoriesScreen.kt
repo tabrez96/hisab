@@ -69,8 +69,8 @@ fun CategoriesScreen(model: AppModel, state: ServerState) {
 }
 
 @Composable
-private fun NameField(label: String, name: String, modifier: Modifier, change: (String) -> Unit) {
-    OutlinedTextField(name, { change(it.take(40)) }, modifier, label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+private fun NameField(label: String, name: String, modifier: Modifier, enabled: Boolean = true, change: (String) -> Unit) {
+    OutlinedTextField(name, { change(it.take(40)) }, modifier, enabled, label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
 }
 
 @Composable
@@ -81,12 +81,12 @@ private fun EditCategory(model: AppModel, state: ServerState, category: Category
     val valid = name.isNotBlank() && limits.values.all { it.isBlank() || amountOrNull(it) != null }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp), Arrangement.spacedBy(16.dp)) {
         Text(category.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        NameField("Name", name, Modifier.fillMaxWidth()) { name = it }
+        NameField("Name", name, Modifier.fillMaxWidth(), !model.busy) { name = it }
         for (currency in state.currencies) {
             val typed = limits[currency].orEmpty()
             val bad = typed.isNotBlank() && amountOrNull(typed) == null
             OutlinedTextField(
-                typed, { limits = limits + (currency to it) }, Modifier.fillMaxWidth(), singleLine = true, isError = bad,
+                typed, { limits = limits + (currency to it) }, Modifier.fillMaxWidth(), !model.busy, singleLine = true, isError = bad,
                 label = { Text("$currency limit a month") }, placeholder = { Text("No limit") },
                 supportingText = if (bad) ({ Text("Enter an amount more than zero") }) else null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

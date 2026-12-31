@@ -425,7 +425,14 @@ class AppModelTest {
         waitFor { model.message == "Taken too" && !model.busy }
         compose.onNodeWithText("Petrol").assertExists()
         answers["/api/categories/7"] = 200 to "{}"
+        val save = CountDownLatch(1)
+        held = "/api/categories/7" to save
         compose.onNodeWithText("Save").performClick()
+        waitFor { model.busy }
+        val fields = compose.onAllNodes(hasSetTextAction() or hasText("limit a month", substring = true) or hasText("Petrol"))
+        assertEquals(3, fields.fetchSemanticsNodes().size) // The name and two limits: nothing typed now could be saved.
+        repeat(3) { fields[it].assertIsNotEnabled() }
+        save.countDown()
         waitFor { model.message == "Petrol saved" && !model.busy }
         compose.onNodeWithText("Save").assertDoesNotExist()
     }

@@ -19,6 +19,8 @@ Then install the app (see below) and enter the server's address:
 - Android emulator on the same computer: `http://10.0.2.2:8787`
 - A phone on the same Wi-Fi: `http://` and the computer's own address, such as `http://192.168.1.20:8787`
 
+To try a chatbot too, start the demo with an address that both the chatbot and your browser can reach: `PUBLIC_URL=https://demo.example.com npm run demo`. A chatbot that runs on the internet needs a public HTTPS address.
+
 ## The app
 
 Open `android/` in Android Studio, or build it from a terminal with the Android SDK and Java 21 installed:
@@ -63,7 +65,7 @@ If Emirates NBD does not email you about card purchases, turn on "Count card bil
 5. Run `npm run dev`. For phones other than your own, put it on a server with HTTPS. With Docker, in the main folder of the repository:
 
        docker build -t hisab .
-       docker run --env-file .env -e PUBLIC_URL=https://your.domain -v hisab-data:/data -p 127.0.0.1:8787:8787 hisab
+       docker run --env-file .env -v hisab-data:/data -p 127.0.0.1:8787:8787 hisab
 
    Put a reverse proxy that handles HTTPS in front, and set `TRUST_PROXY=1`.
 
