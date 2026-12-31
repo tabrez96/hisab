@@ -199,7 +199,7 @@ class AppModel(private val session: Session) : ViewModel() {
             stateSettled = ask
             problems.remove(Part.State)
         }
-        if (ask < stateShown) return
+        if (ask <= stateShown) return
         stateShown = ask
         state = fresh
         if (currency !in fresh.currencies) fresh.currencies.firstOrNull()?.let { currency = it }
@@ -352,6 +352,14 @@ class AppModel(private val session: Session) : ViewModel() {
         api.put("/api/categories/${category.id}", body("name" to name))
         for ((currency, amount) in limits) {
             api.put("/api/categories/${category.id}/limit", body("currency" to currency, "amount" to amount))
+        }
+        // Shown at once, or the category could be opened again with the old values and saved with them.
+        stateShown = stateAsks
+        state = state?.let { now ->
+            now.copy(
+                categories = now.categories.map { if (it.id == category.id) it.copy(name = name.trim()) else it },
+                limits = now.limits.filterNot { it.categoryId == category.id && it.currency in limits } + limits.mapNotNull { (currency, amount) -> amount?.let { SetLimit(category.id, currency, it) } },
+            )
         }
     }
 

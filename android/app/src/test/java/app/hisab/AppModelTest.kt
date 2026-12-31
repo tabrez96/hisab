@@ -469,6 +469,30 @@ class AppModelTest {
         assertEquals(listOf("PUT /api/categories/7", "PUT /api/categories/7/limit"), asked.filter { "GET" !in it })
     }
 
+    @Test fun `shows a saved category before the server is asked again`() {
+        fun state(name: String, limit: Int) = 200 to STATE.replace(""""categories":[]""", """"categories":[{"id":7,"name":"$name","removable":true}]""")
+            .replace(""""limits":[]""", """"limits":[{"categoryId":7,"currency":"AED","amount":$limit},{"categoryId":7,"currency":"INR","amount":9}]""")
+        answers["/api/state"] = state("Pets", 50)
+        val model = loaded()
+        val old = CountDownLatch(1)
+        held = "/api/state" to old
+        asked.clear()
+        model.reload()
+        until("asked before the change") { "GET /api/state" in asked }
+        val new = CountDownLatch(1)
+        held = "/api/state" to new
+        answers["/api/state"] = state("Animals", 100)
+        fun saved() = assertEquals(listOf("Animals", 100.0, null), listOf(model.state!!.categories.single().name, model.limitOf(7, "AED"), model.limitOf(7, "INR")))
+        model.saveCategory(model.state!!.categories.single(), " Animals ", mapOf("AED" to 100.0, "INR" to null)) { saved() }
+        until("saved") { model.message == "Animals saved" && !model.busy }
+        saved()
+        old.countDown() // An answer from before the change must not undo it.
+        settle()
+        saved()
+        new.countDown()
+        until("the new answer") { model.limitOf(7, "INR") == 9.0 }
+    }
+
     @Test fun `signs out when the server no longer knows the phone`() {
         val model = loaded()
         answers["/api/month"] = 401 to """{"error":"Sign in again"}"""

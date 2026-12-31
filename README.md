@@ -42,7 +42,7 @@ The phone keeps only the server address, the sign-in (encrypted by a key in the 
 
 You can have several accounts or cards at one bank. Some Emirates NBD emails show only the last two or three digits of an account; if those fit more than one, the spending is counted but marked "account not clear".
 
-Not yet checked against a real email: **Emirates NBD card purchases** (debit and credit), whose wording comes from public examples. **HDFC Bank and SBI Card refunds** are not recognised yet. Mail that looks like spending but cannot be read is listed in Settings, never guessed at.
+Not yet checked against a real email: **Emirates NBD card purchases** (debit and credit), whose wording comes from public examples. **HDFC Bank and SBI Card refunds** are not recognised yet. Mail that looks like spending but cannot be read is never guessed at: the newest 50 are listed in Settings. An alert whose wording does not even look like spending to Hisab is skipped without a note, so compare with your bank statement now and then.
 
 If Emirates NBD does not email you about card purchases, turn on "Count card bill payments as spending" in Settings.
 
@@ -62,7 +62,7 @@ If Emirates NBD does not email you about card purchases, turn on "Count card bil
 2. Set up the OAuth consent screen with the scopes `openid`, `email` and `https://www.googleapis.com/auth/gmail.readonly`. Add yourself and your friends as test users.
 3. Create an OAuth client of type **Web application** with the redirect address `PUBLIC_URL/auth/callback`, for example `https://hisab.example.com/auth/callback`. Google accepts `http://` only for `localhost`, so a real phone needs HTTPS.
 4. Copy `.env.example` to `.env`, set `PUBLIC_URL` to the address from step 3 without `/auth/callback`, put the output of `npm run key` in `MASTER_KEY`, and fill in the client ID and secret.
-5. Run `npm run dev`. For phones other than your own, put it on a server with HTTPS. With Docker, in the main folder of the repository:
+5. Run `npm install` if you have not yet, then `npm run dev`. For phones other than your own, put it on a server with HTTPS. With Docker, in the main folder of the repository:
 
        docker build -t hisab .
        docker run --env-file .env -v hisab-data:/data -p 127.0.0.1:8787:8787 hisab
