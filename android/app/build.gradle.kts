@@ -32,6 +32,8 @@ android {
     testOptions.unitTests {
         isIncludeAndroidResources = true
         all {
+            // Robolectric needs Java 21 to imitate Android 16. The app itself builds with 17 too.
+            it.javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
             // Tests that drive the whole app need a demo server. See the README.
             it.environment("HISAB_DEMO", System.getenv("HISAB_DEMO") ?: "")

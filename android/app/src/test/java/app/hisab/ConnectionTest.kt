@@ -65,6 +65,9 @@ class ConnectionTest {
                 "/list" -> 200 to "[]"
                 "/refused" -> 400 to """{"error":"That name is taken"}"""
                 "/silent" -> 400 to """{"error":""}"""
+                "/null" -> 400 to """{"error":null}"""
+                "/true" -> 400 to """{"error":true}"""
+                "/number" -> 400 to """{"error":123}"""
                 else -> 502 to "<html>"
             }
             exchange.responseHeaders.add("Location", "/elsewhere")
@@ -78,12 +81,12 @@ class ConnectionTest {
             assertEquals(Category(1, "Dining", true), runBlocking { api.get<Category>("/ok") })
             assertEquals(302, failure("/moved").status)
             assertEquals("That name is taken", failure("/refused").message)
-            assertEquals("Something went wrong on the server. Try again.", failure("/broken").message)
-            assertEquals("Something went wrong on the server. Try again.", failure("/silent").message)
+            val unexplained = listOf("/broken", "/silent", "/null", "/true", "/number")
+            for (path in unexplained) assertEquals(path, "Something went wrong on the server. Try again.", failure(path).message)
             for (path in listOf("/other", "/list")) assertEquals(true, failure(path).message.startsWith("The server sent something"))
             val get = runBlocking { runCatching { api.get<Category>("/other") } }.exceptionOrNull() as ApiException
             assertEquals(true, get.message.startsWith("The server sent something"))
-            assertEquals(listOf("/ok", "/moved", "/refused", "/broken", "/silent", "/other", "/list", "/other").map { "$it Bearer secret" }, seen)
+            assertEquals((listOf("/ok", "/moved", "/refused") + unexplained + listOf("/other", "/list", "/other")).map { "$it Bearer secret" }, seen)
         } finally {
             server.stop(0)
         }

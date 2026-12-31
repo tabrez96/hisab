@@ -102,7 +102,7 @@ class Api(val server: String, private val token: String?) {
     }
 
     private fun errorIn(text: String): String =
-        runCatching { json.parseToJsonElement(text).jsonObject["error"]!!.jsonPrimitive.content.ifBlank { null } }.getOrNull() ?: "Something went wrong on the server. Try again."
+        runCatching { json.parseToJsonElement(text).jsonObject["error"]!!.jsonPrimitive.takeIf { it.isString && it.content.isNotBlank() }?.content }.getOrNull() ?: "Something went wrong on the server. Try again."
 
     companion object {
         val json = Json { ignoreUnknownKeys = true }
