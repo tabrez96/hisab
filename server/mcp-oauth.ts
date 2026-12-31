@@ -175,7 +175,7 @@ export function registerMcpOAuth(app: FastifyInstance, deps: Deps): (req: Fastif
       return tokens;
     }
     if (body.grant_type === 'refresh_token') {
-      if (typeof body.refresh_token !== 'string') return fail('invalid_request');
+      if (typeof body.refresh_token !== 'string' || typeof body.client_id !== 'string') return fail('invalid_request');
       const { changes } = control
         .prepare('UPDATE mcp_grants SET access_hash = ?, access_expires_at = ?, refresh_hash = ?, refresh_expires_at = ? WHERE refresh_hash = ? AND client_id = ? AND refresh_expires_at > ?')
         .run(sha256(access), now + HOUR, sha256(refresh), now + 60 * DAY, sha256(body.refresh_token), body.client_id, now);

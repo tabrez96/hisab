@@ -108,6 +108,18 @@ describe('chatbots', () => {
     await register();
     expect((await exchange({ grant_type: 'authorization_code', code, client_id, redirect_uri, code_verifier: verifier })).statusCode).toBe(200);
   });
+  it('refuses a malformed token request as the caller\'s mistake', async () => {
+    const whole = { grant_type: 'authorization_code', code: 'x', client_id: 'x', redirect_uri, code_verifier: verifier };
+    const renewal = { grant_type: 'refresh_token', refresh_token: 'x', client_id: 'x' };
+    for (const body of [whole, renewal]) {
+      for (const field of Object.keys(body)) {
+        for (const value of [undefined, {}, ['x'], 5, null]) {
+          const res = await app.inject({ method: 'POST', url: '/oauth/token', payload: { ...body, [field]: value } });
+          expect([field, value, res.statusCode]).toEqual([field, value, 400]);
+        }
+      }
+    }
+  });
   it('points an unknown caller to the sign-in details', async () => {
     const res = await call('nope', 'tools/list');
     expect(res.statusCode).toBe(401);
@@ -125,7 +137,9 @@ describe('demo mailbox', () => {
     for (const day of ['2026-12-15', '2026-12-31', '2027-01-01', '2027-03-01']) {
       const now = await read(day);
       expect([...now.keys()].some((id) => !before.has(id))).toBe(true);
-      for (const [id, text] of now) if (before.has(id)) expect(text).toBe(before.get(id));
+      // The mailbox holds this month and the two before it.
+      const oldest = `demo-${new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 3, 1)).toISOString().slice(0, 7)}`;
+      for (const [id, text] of before) if (id >= oldest) expect([id, now.get(id)]).toEqual([id, text]);
       before = now;
     }
   });
