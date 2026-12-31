@@ -38,6 +38,11 @@ function allowedRedirect(raw: unknown): raw is string {
   }
 }
 
+/** What a page's form may lead to. Browsers ignore an IPv6 address in this rule, so there the scheme has to do. */
+function formTarget(url: URL): string {
+  return url.hostname.startsWith('[') ? url.protocol : url.origin;
+}
+
 /** Exact match, except that apps on the user's own machine may pick any port. */
 function redirectMatches(registered: string[], given: string): boolean {
   if (registered.includes(given)) return true;
@@ -78,27 +83,42 @@ export function registerMcpOAuth(app: FastifyInstance, deps: Deps): (req: Fastif
     control.prepare('DELETE FROM mcp_codes WHERE expires_at < ?').run(Date.now());
     control.prepare('DELETE FROM mcp_grants WHERE refresh_expires_at < ?').run(Date.now());
     // Anyone may register, so clear out those that nobody went on to approve.
-    control.prepare('DELETE FROM mcp_clients WHERE created_at < ? AND id NOT IN (SELECT client_id FROM mcp_grants)').run(Date.now() - DAY);
+    control.prepare('DELETE FROM mcp_clients WHERE created_at < ? AND id NOT IN (SELECT client_id FROM mcp_grants UNION SELECT client_id FROM mcp_codes)').run(Date.now() - DAY);
     const id = randomUUID();
     const name = typeof body.client_name === 'string' && body.client_name.trim() ? body.client_name.trim().slice(0, 80) : 'Unnamed chatbot';
     control.prepare('INSERT INTO mcp_clients VALUES (?, ?, ?, ?)').run(id, name, JSON.stringify(uris), Date.now());
     return reply.code(201).send({ client_id: id, client_name: name, redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] });
   });
 
-  /** Checks a request to connect. Problems are shown here, not sent on, until the return address is known to be good. */
-  function readRequest(q: Record<string, unknown>): { client: Client; redirectUri: string; challenge: string; state: string } | string {
+  /** Checks a request to connect. A problem comes with a way back once the return address is known to be good. */
+  function readRequest(q: Record<string, unknown>): { client: Client; redirectUri: string; challenge: string; state: string } | { problem: string; back?: string } {
     const client = clientById(q.client_id);
-    if (!client) return 'This chatbot is not registered here. Try connecting again from the chatbot.';
-    if (typeof q.redirect_uri !== 'string' || !redirectMatches(JSON.parse(client.redirect_uris), q.redirect_uri)) return 'The chatbot asked to return to an address it did not register.';
-    if (q.response_type !== 'code' || q.code_challenge_method !== 'S256' || typeof q.code_challenge !== 'string' || !/^[\w-]{43}$/.test(q.code_challenge)) return 'The chatbot sent a connection request this server does not support.';
-    if (q.resource !== undefined && String(q.resource).replace(/\/$/, '') !== resource) return 'The chatbot asked for a different service.';
-    return { client, redirectUri: q.redirect_uri, challenge: q.code_challenge, state: typeof q.state === 'string' ? q.state : '' };
+    if (!client) return { problem: 'This chatbot is not registered here. Try connecting again from the chatbot.' };
+    if (typeof q.redirect_uri !== 'string' || !redirectMatches(JSON.parse(client.redirect_uris), q.redirect_uri)) return { problem: 'The chatbot asked to return to an address it did not register.' };
+    const redirectUri = q.redirect_uri;
+    const state = typeof q.state === 'string' ? q.state : '';
+    const back = (error: string): string => returnTo(redirectUri, { error }, state);
+    if (q.response_type !== 'code') return { problem: 'The chatbot asked for a kind of access this server does not give.', back: back('unsupported_response_type') };
+    if (q.code_challenge_method !== 'S256' || typeof q.code_challenge !== 'string' || !/^[\w-]{43}$/.test(q.code_challenge)) return { problem: 'The chatbot sent a connection request this server does not support.', back: back('invalid_request') };
+    if (q.resource !== undefined && String(q.resource).replace(/\/$/, '') !== resource) return { problem: 'The chatbot asked for a different service.', back: back('invalid_target') };
+    return { client, redirectUri, challenge: q.code_challenge, state };
   }
+
+  function returnTo(redirectUri: string, answer: Record<string, string>, state: string): string {
+    const target = new URL(redirectUri);
+    for (const [name, value] of Object.entries(answer)) target.searchParams.set(name, value);
+    if (state) target.searchParams.set('state', state);
+    return target.toString();
+  }
+
+  // Anyone may register a chatbot, so going back by itself would let a link to this server lead anywhere.
+  const refuse = (reply: FastifyReply, { problem, back }: { problem: string; back?: string }): FastifyReply =>
+    page(reply, 'Cannot connect', `<p>${problem}</p>${back ? `<p><a class="button" href="${escapeHtml(back)}">Return to ${escapeHtml(new URL(back).host)}</a></p>` : ''}`, 400);
 
   app.get('/oauth/authorize', async (req, reply) => {
     const query = req.query as Record<string, unknown>;
     const request = readRequest(query);
-    if (typeof request === 'string') return page(reply, 'Cannot connect', `<p>${request}</p>`, 400);
+    if ('problem' in request) return refuse(reply, request);
     const user = deps.currentUser(req);
     if (!user) return reply.redirect(`/auth/login?next=${encodeURIComponent(req.url)}`);
     const target = new URL(request.redirectUri);
@@ -112,9 +132,9 @@ export function registerMcpOAuth(app: FastifyInstance, deps: Deps): (req: Fastif
       `<p>It will be able to see your transactions, totals, categories and limits. It cannot change anything, and it cannot see your Gmail.</p>
 <p>What it reads goes to that chatbot's provider. You would return to <strong>${escapeHtml(target.host)}</strong>. Only continue if you started this.</p>
 <p>Signed in as ${escapeHtml(user.email)}.</p>
-<form method="post" action="/oauth/authorize">${hidden}<button class="main" name="decision" value="allow">Allow reading</button><button name="decision" value="deny">Cancel</button></form>`,
+<form method="post" action="/oauth/authorize">${hidden}<input type="hidden" name="account" value="${escapeHtml(user.id)}"><button class="main" name="decision" value="allow">Allow reading</button><button name="decision" value="deny">Cancel</button></form>`,
       200,
-      { formTarget: target.origin },
+      { formTarget: formTarget(target) },
     );
   });
 
@@ -122,17 +142,16 @@ export function registerMcpOAuth(app: FastifyInstance, deps: Deps): (req: Fastif
     const body = (req.body ?? {}) as Record<string, unknown>;
     const request = readRequest(body);
     const user = deps.currentUser(req);
-    if (typeof request === 'string' || !user || !deps.isSameOrigin(req)) return page(reply, 'Cannot connect', '<p>Start again from the chatbot.</p>', 400);
-    const target = new URL(request.redirectUri);
+    // Someone else may have signed in since the page was shown. The access is only for the account it named.
+    if (!user || body.account !== user.id || !deps.isSameOrigin(req)) return refuse(reply, { problem: 'Start again from the chatbot.' });
+    if ('problem' in request) return refuse(reply, request);
+    let answer: Record<string, string> = { error: 'access_denied' };
     if (body.decision === 'allow') {
       const code = newToken();
       control.prepare('INSERT INTO mcp_codes VALUES (?, ?, ?, ?, ?, ?)').run(sha256(code), request.client.id, user.id, request.redirectUri, request.challenge, Date.now() + 5 * 60_000);
-      target.searchParams.set('code', code);
-    } else {
-      target.searchParams.set('error', 'access_denied');
+      answer = { code };
     }
-    if (request.state) target.searchParams.set('state', request.state);
-    return reply.redirect(target.toString(), 303);
+    return reply.redirect(returnTo(request.redirectUri, answer, request.state), 303);
   });
 
   app.post('/oauth/token', async (req, reply) => {

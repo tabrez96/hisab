@@ -5,6 +5,7 @@ import { listCategories, setLimit } from './ledger.ts';
 import { type Sample, base, pad, sample, toFetched } from './samples.ts';
 import type { Syncer } from './sync.ts';
 
+/** In the order they arrive, so that a later day only adds to the end. */
 function monthOfSamples(y: number, m: number, lastDay: number): Sample[] {
   const at = (day: number, time = '13:05'): string => `${y}-${pad(m)}-${pad(day)}T${time}`;
   const all: [number, Sample | Sample[]][] = [
@@ -42,21 +43,20 @@ function monthOfSamples(y: number, m: number, lastDay: number): Sample[] {
 }
 
 export class DemoMailbox implements Mailbox {
-  private readonly emails: FetchedEmail[];
+  private readonly emails = new Map<string, FetchedEmail>();
   constructor(now = new Date()) {
-    const samples: Sample[] = [];
     for (let back = 2; back >= 0; back--) {
       const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
-      samples.push(...monthOfSamples(first.getUTCFullYear(), first.getUTCMonth() + 1, back ? 31 : now.getUTCDate()));
+      const [y, m] = [first.getUTCFullYear(), first.getUTCMonth() + 1];
+      monthOfSamples(y, m, back ? 31 : now.getUTCDate()).forEach((s, i) => this.emails.set(`demo-${y}-${pad(m)}-${i}`, toFetched(s)));
     }
-    samples.push({ ...base('credit_cards@icici.bank.in', 'Alert', 'INR 450.00 was spent on your ICICI Bank Credit Card XX5005 in a wording this version has not met.', now.toISOString()) });
-    this.emails = samples.map(toFetched);
+    this.emails.set('demo-unread', toFetched(base('credit_cards@icici.bank.in', 'Alert', 'INR 450.00 was spent on your ICICI Bank Credit Card XX5005 in a wording this version has not met.', now.toISOString())));
   }
   async list(): Promise<string[]> {
-    return this.emails.map((_, i) => `demo-${i}`);
+    return [...this.emails.keys()];
   }
   async get(id: string): Promise<FetchedEmail | null> {
-    return this.emails[Number(id.slice(5))] ?? null;
+    return this.emails.get(id) ?? null;
   }
 }
 

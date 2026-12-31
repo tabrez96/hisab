@@ -4,15 +4,21 @@ import * as ledger from '../server/ledger.ts';
 import { sample } from '../server/samples.ts';
 import { app, browser, signIn } from './app-harness.ts';
 import { ORIGIN, newUser, receive, store } from './harness.ts';
+import { DemoMailbox } from '../server/demo.ts';
 
 describe('chatbots', () => {
   const redirect_uri = 'https://chat.example/callback';
   const verifier = 'v'.repeat(50);
+  const register = async (uri = redirect_uri): Promise<string> =>
+    (await app.inject({ method: 'POST', url: '/oauth/register', payload: { client_name: '<b>Bot</b>', redirect_uris: [uri] } })).json().client_id;
+  const accountOn = (body: string): string => body.match(/name="account" value="([^"]+)"/)?.[1] ?? '';
+  const submit = (headers: Record<string, string>, form: Record<string, string>) =>
+    app.inject({ method: 'POST', url: '/oauth/authorize', headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams(form).toString() });
   async function connect(headers: Record<string, string>) {
-    const { client_id } = (await app.inject({ method: 'POST', url: '/oauth/register', payload: { client_name: '<b>Bot</b>', redirect_uris: [redirect_uri] } })).json();
+    const client_id = await register();
     const params = { client_id, redirect_uri, response_type: 'code', state: 's1', code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url'), resource: `${ORIGIN}/mcp` };
     const page = await app.inject({ url: `/oauth/authorize?${new URLSearchParams(params)}`, headers });
-    const approve = await app.inject({ method: 'POST', url: '/oauth/authorize', headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ ...params, decision: 'allow' }).toString() });
+    const approve = await submit(headers, { ...params, account: accountOn(page.body), decision: 'allow' });
     return { client_id, params, page, code: new URL(approve.headers.location as string).searchParams.get('code')! };
   }
   const exchange = (payload: Record<string, string>) => app.inject({ method: 'POST', url: '/oauth/token', payload });
@@ -63,9 +69,64 @@ describe('chatbots', () => {
     const res = await app.inject({ url: `/oauth/authorize?${new URLSearchParams({ ...params, redirect_uri: 'https://evil.example/' })}`, headers });
     expect(res.statusCode).toBe(400);
   });
+  it('approves only for the account that the page named', async () => {
+    const headers = await browser();
+    const { params } = await connect(headers);
+    // The page was opened while someone else was signed in.
+    const res = await submit(headers, { ...params, account: 'someone-else', decision: 'allow' });
+    expect(res.statusCode).toBe(400);
+    expect(res.headers.location).toBeUndefined();
+  });
+  it('offers the way back with the reason when it cannot connect, but never goes there by itself', async () => {
+    const headers = await browser();
+    const { params } = await connect(headers);
+    for (const [change, error] of [
+      [{ response_type: 'token' }, 'unsupported_response_type'],
+      [{ code_challenge: 'short' }, 'invalid_request'],
+      [{ resource: 'https://other.example/mcp' }, 'invalid_target'],
+    ] as const) {
+      const res = await app.inject({ url: `/oauth/authorize?${new URLSearchParams({ ...params, ...change })}`, headers });
+      expect(res.statusCode).toBe(400);
+      expect(res.headers.location).toBeUndefined();
+      expect(res.body).toContain(`href="${redirect_uri}?error=${error}&#38;state=s1"`);
+    }
+    const unknown = await app.inject({ url: `/oauth/authorize?${new URLSearchParams({ ...params, redirect_uri: 'https://evil.example/' })}`, headers });
+    expect(unknown.body).not.toContain('href=');
+  });
+  it('lets the browser return to an app on an IPv6 address of this machine', async () => {
+    const headers = await browser();
+    const { params } = await connect(headers);
+    const uri = 'http://[::1]:5000/cb';
+    const page = await app.inject({ url: `/oauth/authorize?${new URLSearchParams({ ...params, client_id: await register(uri), redirect_uri: uri })}`, headers });
+    expect(page.statusCode).toBe(200);
+    // Browsers ignore an IPv6 address here, and would then block the way back.
+    expect(page.headers['content-security-policy']).toContain("form-action 'self' http:;");
+  });
+  it('keeps a chatbot that was just approved, however long ago it registered', async () => {
+    const { client_id, code } = await connect(await browser());
+    store.control.prepare('UPDATE mcp_clients SET created_at = 0').run();
+    await register();
+    expect((await exchange({ grant_type: 'authorization_code', code, client_id, redirect_uri, code_verifier: verifier })).statusCode).toBe(200);
+  });
   it('points an unknown caller to the sign-in details', async () => {
     const res = await call('nope', 'tools/list');
     expect(res.statusCode).toBe(401);
     expect(res.headers['www-authenticate']).toContain('/.well-known/oauth-protected-resource');
+  });
+});
+
+describe('demo mailbox', () => {
+  it('gives an alert the same id every day, and new alerts new ids', async () => {
+    const read = async (day: string) => {
+      const mailbox = new DemoMailbox(new Date(`${day}T12:00:00Z`));
+      return new Map(await Promise.all((await mailbox.list()).map(async (id) => [id, (await mailbox.get(id))!.text] as const)));
+    };
+    let before = await read('2026-12-14');
+    for (const day of ['2026-12-15', '2026-12-31', '2027-01-01', '2027-03-01']) {
+      const now = await read(day);
+      expect([...now.keys()].some((id) => !before.has(id))).toBe(true);
+      for (const [id, text] of now) if (before.has(id)) expect(text).toBe(before.get(id));
+      before = now;
+    }
   });
 });

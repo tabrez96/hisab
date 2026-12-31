@@ -21,6 +21,14 @@ export function decodeMasterKey(raw: string): Buffer {
   return key;
 }
 
+function readKeyFile(path: string): string {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    throw new Error('The file named by MASTER_KEY_FILE could not be read');
+  }
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const demo = env.DEMO === '1';
   if (demo && env.NODE_ENV === 'production') throw new Error('DEMO cannot be used with NODE_ENV=production');
@@ -49,7 +57,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // Demo data is throwaway, so its key lives only as long as the process.
     masterKey: demo
       ? randomBytes(32)
-      : decodeMasterKey(env.MASTER_KEY_FILE ? readFileSync(env.MASTER_KEY_FILE, 'utf8') : need('MASTER_KEY')),
+      : decodeMasterKey(env.MASTER_KEY_FILE ? readKeyFile(env.MASTER_KEY_FILE) : need('MASTER_KEY')),
     googleClientId: demo ? '' : need('GOOGLE_CLIENT_ID'),
     googleClientSecret: demo ? '' : need('GOOGLE_CLIENT_SECRET'),
     allowedEmails: allowed.length ? new Set(allowed) : null,
