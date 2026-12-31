@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
@@ -116,7 +117,7 @@ class AppTest {
         tap("Settings"); waitFor("The wording is new to Hisab"); shot("settings")
         compose.onNode(isToggleable()).performScrollTo().performClick()
         compose.waitUntil(15_000) { runCatching { compose.onNode(isToggleable()).assertIsOn() }.isSuccess }
-        compose.onNodeWithContentDescription("Dismiss", substring = true).performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Dismiss", substring = true).fetchSemanticsNodes().isEmpty() } // The last message may cover the buttons.
         compose.onNodeWithText("Delete account").performScrollTo().performClick(); waitFor("It cannot be undone")
         tap("Delete everything"); waitFor("Your account and all its data are deleted"); waitFor("Sign in with Google")
         assertEquals(null, RuntimeEnvironment.getApplication().getSharedPreferences("session", 0).getString("token", null))

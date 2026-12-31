@@ -47,10 +47,11 @@ If Emirates NBD does not email you about card purchases, turn on "Count card bil
 ## Privacy
 
 - Each user has their own SQLCipher-encrypted database, under a random key of its own. Those keys are wrapped with `MASTER_KEY`, which is kept outside the data directory.
-- Emails are parsed in memory and dropped. Only the date, merchant, amount, currency, account, and each email's Gmail ID and time are kept.
+- Emails are parsed in memory and dropped. What is kept: the date, merchant, amount, currency and account; each email's Gmail ID, time and bank, and whether it could be used; and, for Emirates NBD refunds, the available limit named in the alert, which tells a repeated alert from a second refund.
+- The Gmail addresses you connect and Google's tokens for reading them are kept in the encrypted database. The address you sign in with is outside it.
 - An alert counts only if Gmail confirmed that the bank's domain sent it.
 - Logs hold event names, routes and timings: no tokens, email text, addresses or search text.
-- Deleting an account removes its database and key, and gives up Gmail access at Google. Your own backups of the data directory are yours to clear.
+- Deleting an account removes its database and key, and gives up Gmail access at Google. If Google does not confirm that, the data is still deleted and the app asks you to remove Hisab at [your Google account's connections](https://myaccount.google.com/connections). Your own backups of the data directory are yours to clear.
 - Whoever runs the server holds `MASTER_KEY`, so they could decrypt the data. Encryption protects stolen disks and backups, not against the operator.
 
 ## Running it for real
@@ -58,8 +59,8 @@ If Emirates NBD does not email you about card purchases, turn on "Count card bil
 1. In Google Cloud, create a project and enable the **Gmail API**.
 2. Set up the OAuth consent screen with the scopes `openid`, `email` and `https://www.googleapis.com/auth/gmail.readonly`. Add yourself and your friends as test users.
 3. Create an OAuth client of type **Web application** with the redirect address `PUBLIC_URL/auth/callback`, for example `https://hisab.example.com/auth/callback`. Google accepts `http://` only for `localhost`, so a real phone needs HTTPS.
-4. Copy `.env.example` to `.env`, put the output of `npm run key` in `MASTER_KEY`, and fill in the client ID and secret.
-5. Run `npm run dev`. For phones other than your own, put it on a server with HTTPS. With Docker:
+4. Copy `.env.example` to `.env`, set `PUBLIC_URL` to the address from step 3 without `/auth/callback`, put the output of `npm run key` in `MASTER_KEY`, and fill in the client ID and secret.
+5. Run `npm run dev`. For phones other than your own, put it on a server with HTTPS. With Docker, in the main folder of the repository:
 
        docker build -t hisab .
        docker run --env-file .env -e PUBLIC_URL=https://your.domain -v hisab-data:/data -p 127.0.0.1:8787:8787 hisab

@@ -54,7 +54,7 @@ fun SettingsScreen(model: AppModel, state: ServerState, browse: (Uri) -> Unit) {
                 g.lastSyncedAt != null -> "Checked ${dateTime(g.lastSyncedAt)}"
                 else -> "Not checked yet"
             }
-            Line(g.email, note, "Disconnect") {
+            Line(g.email, note, "Disconnect", !model.busy) {
                 question = Question("Disconnect ${g.email}?", "Hisab will stop reading it and give up its access at Google. Transactions already found stay.", "Disconnect") { model.disconnectGmail(g.email) }
             }
         }
@@ -87,19 +87,20 @@ fun SettingsScreen(model: AppModel, state: ServerState, browse: (Uri) -> Unit) {
         Body("A chatbot that supports MCP can answer questions about your spending. It can read transactions, totals, categories and limits, and cannot change anything. What it reads goes to the company that runs it. Add this address in the chatbot’s connector settings:")
         SelectionContainer { Text(state.mcpUrl, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontFamily = FontFamily.Monospace) }
         OutlinedButton({ scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Hisab address", state.mcpUrl))) } }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Text("Copy address") }
-        for (bot in state.chatbots) Line(bot.name, "Connected ${dateTime(bot.createdAt)}", "Disconnect") { model.disconnectChatbot(bot) }
+        for (bot in state.chatbots) Line(bot.name, "Connected ${dateTime(bot.createdAt)}", "Disconnect", !model.busy) { model.disconnectChatbot(bot) }
 
         SectionTitle("Account")
         Body("Signed in as ${state.email} at ${model.server}")
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(model::signOut) { Text("Sign out") }
+            OutlinedButton(model::signOut, enabled = !model.busy) { Text("Sign out") }
             OutlinedButton(
                 { question = Question("Delete your account?", "This wipes every transaction, category and limit, your Gmail connection and any chatbot access. It cannot be undone.", "Delete everything", model::deleteAccount) },
+                enabled = !model.busy,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("Delete account") }
         }
     }
-    question?.let { q -> Confirm(q.title, q.text, q.action, { question = null }, q.yes) }
+    question?.let { q -> Confirm(q.title, q.text, q.action, { question = null }, !model.busy, q.yes) }
 }
 
 @Composable
@@ -109,12 +110,12 @@ private fun Body(text: String) = Text(text, Modifier.padding(horizontal = 16.dp,
 private fun Small(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun Line(title: String, note: String, action: String?, onAction: () -> Unit) {
+private fun Line(title: String, note: String, action: String?, enabled: Boolean = true, onAction: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.Medium)
             Small(note)
         }
-        if (action != null) TextButton(onAction) { Text(action) }
+        if (action != null) TextButton(onAction, enabled = enabled) { Text(action) }
     }
 }

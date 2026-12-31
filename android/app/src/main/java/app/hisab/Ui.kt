@@ -156,12 +156,12 @@ fun Centered(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun Confirm(title: String, text: String, action: String, close: () -> Unit, onYes: () -> Unit) {
+fun Confirm(title: String, text: String, action: String, close: () -> Unit, enabled: Boolean, onYes: () -> Unit) {
     AlertDialog(
         onDismissRequest = close,
         title = { Text(title) },
         text = { Text(text) },
         dismissButton = { TextButton(close) { Text("Cancel") } },
-        confirmButton = { TextButton({ close(); onYes() }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(action) } },
+        confirmButton = { TextButton({ close(); onYes() }, enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(action) } },
     )
 }

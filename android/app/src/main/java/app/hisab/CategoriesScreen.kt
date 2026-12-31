@@ -42,7 +42,7 @@ fun CategoriesScreen(model: AppModel, state: ServerState) {
     val editing = state.categories.find { it.id == editingId }
     if (editing != null) {
         BackHandler { editingId = null }
-        EditCategory(model, state, editing) { editingId = null }
+        EditCategory(model, state, editing) { if (editingId == editing.id) editingId = null } // Another may be open once a change is saved.
         return
     }
     val soft = MaterialTheme.colorScheme.onSurfaceVariant
@@ -62,7 +62,7 @@ fun CategoriesScreen(model: AppModel, state: ServerState) {
             var name by rememberSaveable { mutableStateOf("") }
             Row(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 NameField("New category", name, Modifier.weight(1f)) { name = it }
-                OutlinedButton({ model.addCategory(name); name = "" }, enabled = name.isNotBlank() && !model.busy) { Text("Add") }
+                OutlinedButton({ val sent = name; model.addCategory(sent) { if (name == sent) name = "" } }, enabled = name.isNotBlank() && !model.busy) { Text("Add") }
             }
         }
     }
@@ -93,15 +93,15 @@ private fun EditCategory(model: AppModel, state: ServerState, category: Category
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button({ close(); model.saveCategory(category, name, limits.mapValues { amountOrNull(it.value) }) }, enabled = valid && !model.busy) { Text("Save") }
+            Button({ model.saveCategory(category, name, limits.mapValues { amountOrNull(it.value) }, close) }, enabled = valid && !model.busy) { Text("Save") }
             TextButton(close) { Text("Cancel") }
         }
         if (category.removable) {
-            TextButton({ removing = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Remove category") }
+            TextButton({ removing = true }, enabled = !model.busy, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Remove category") }
         }
     }
     if (removing) {
         val other = state.categories.find { !it.removable }?.name ?: "Other"
-        Confirm("Remove ${category.name}?", "Its transactions move to $other, and its limits are removed.", "Remove", { removing = false }) { close(); model.removeCategory(category) }
+        Confirm("Remove ${category.name}?", "Its transactions move to $other, and its limits are removed.", "Remove", { removing = false }, !model.busy) { model.removeCategory(category, close) }
     }
 }
